@@ -13,7 +13,9 @@ export type BlockPlacement = 'section' | 'inline';
 /** Where a block's `placements` may say it goes: a section of its own, or inside a section that accepts app blocks. */
 export const BLOCK_PLACEMENTS: readonly BlockPlacement[] = Object.freeze(['section', 'inline']);
 
-export type BlockPropType = 'text' | 'textarea' | 'url' | 'number' | 'boolean' | 'select';
+/** Record pickers: the block gets the picked records' ids (a string, or an array of strings in order), never their data. */
+export type BlockPickerType = 'product' | 'products' | 'category' | 'categories' | 'record' | 'records';
+export type BlockPropType = 'text' | 'textarea' | 'url' | 'number' | 'boolean' | 'select' | BlockPickerType;
 /** A prop of a block: a field the host's editor renders, whose value reaches the block. */
 export interface BlockProp {
   id: string;
@@ -23,7 +25,10 @@ export interface BlockProp {
   default?: string | number | boolean;
   options?: { value: string; label: string }[];
   min?: number;
+  /** A number's maximum, or the most records a list picker takes (default 10). */
   max?: number;
+  /** A record or records picker's collection: one of the app's own (`apps/<app>/<collection>`). */
+  collection?: string;
 }
 
 /** A block an app declares. `component` is set for a block whose render is "component". */
@@ -78,6 +83,8 @@ export const BLOCK_LIMITS = Object.freeze({
   description: 300,
   /** Characters of a text prop's default. */
   textDefault: 500,
+  /** Records a list picker may take (its `max`; 10 when unset). */
+  picked: 50,
   /** Characters of the script URL. */
   url: 500,
 });
@@ -92,8 +99,11 @@ const ENTRY_KEYS = new Set(['version', 'app', 'name', 'script', 'integrity', 'co
 const DECLARED_KEYS = new Set(['version', 'script', 'integrity', 'connect', 'img', 'blocks']);
 const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'props']);
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max']);
+const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection']);
 const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select']);
+const PICKER_TYPES = new Set(['product', 'products', 'category', 'categories', 'record', 'records']);
+const LIST_PICKER_TYPES = new Set(['products', 'categories', 'records']);
+const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
 const PROP_ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const ICON_RE = /^[a-z0-9-]{1,40}$/;
 const FRONTEND_LINK = 'frontend://';
@@ -129,15 +139,36 @@ function origins(v: unknown, data: boolean): string[] | null {
   return v.every((x) => typeof x === 'string' && (ORIGIN_RE.test(x) || (data && x === 'data:'))) ? [...new Set(v as string[])] : null;
 }
 
+// A record picker: the app's own collection for record and records, at most BLOCK_LIMITS.picked on a list, no default
+function pickerOf(v: Record<string, unknown>, id: string, type: BlockPickerType, label: string, description: string | undefined): BlockProp | string {
+  const list = LIST_PICKER_TYPES.has(type);
+  const own = type === 'record' || type === 'records';
+  if (own ? typeof v.collection !== 'string' || !COLLECTION_RE.test(v.collection) : v.collection !== undefined) {
+    return `(${id}).collection names one of the app's own collections (${COLLECTION_RE.source}), on a record or records prop only`;
+  }
+  const max = v.max;
+  if (v.min !== undefined || (max !== undefined && (!list || !Number.isInteger(max) || (max as number) < 1 || (max as number) > BLOCK_LIMITS.picked))) {
+    return `(${id}).max is the most records a list picker takes, an integer from 1 to ${BLOCK_LIMITS.picked}; a picker has no min`;
+  }
+  if (v.options !== undefined) return `(${id}).options are a select prop's`;
+  if (v.default !== undefined) return `(${id}).default isn't allowed on a record picker`;
+  return {
+    id, type, label, ...(description ? { description } : {}), ...(list ? { max: (max as number | undefined) ?? 10 } : {}),
+    ...(own ? { collection: v.collection as string } : {}),
+  };
+}
+
 function propOf(v: unknown): BlockProp | string {
-  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?}';
+  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?, collection?}';
   const { id, type, min, max, default: d } = v;
   if (typeof id !== 'string' || !PROP_ID_RE.test(id)) return 'id must match [A-Za-z][A-Za-z0-9_]{0,39}';
-  if (typeof type !== 'string' || !PROP_TYPES.has(type)) return `(${id}).type must be text, textarea, url, number, boolean or select`;
+  if (typeof type !== 'string' || (!PROP_TYPES.has(type) && !PICKER_TYPES.has(type))) return `(${id}).type must be text, textarea, url, number, boolean, select, product, products, category, categories, record or records`;
   const label = text(v.label);
   if (label === null) return `(${id}).label must be text of 1 to ${BLOCK_LIMITS.label} characters`;
   const description = v.description === undefined ? undefined : text(v.description, BLOCK_LIMITS.description);
   if (description === null) return `(${id}).description must be text of 1 to ${BLOCK_LIMITS.description} characters`;
+  if (PICKER_TYPES.has(type)) return pickerOf(v, id, type as BlockPickerType, label, description);
+  if (v.collection !== undefined) return `(${id}).collection is a record or records prop's`;
   const num = (x: unknown) => x === undefined || (typeof x === 'number' && Number.isFinite(x));
   if ((min !== undefined || max !== undefined) && (type !== 'number' || !num(min) || !num(max) || (min as number) > (max as number))) {
     return `(${id}).min and max are numbers (min at most max) of a number prop`;

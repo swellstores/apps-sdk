@@ -100,6 +100,16 @@ test('readAppBlocks refuses each broken rule, naming where', () => {
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B', props: [{ id: 'n', type: 'number', label: 'N', min: 5, max: 1 }] }] }), 'x (demo).blocks[0] (b).props[0] (n).min and max are numbers (min at most max) of a number prop');
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B', props: [{ id: 's', type: 'select', label: 'S', options: [{ value: 'a', label: 'A' }], default: 'z' }] }] }), 'x (demo).blocks[0] (b).props[0] (s).default must be a value of its type');
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B' }, { id: 'b', label: 'Again' }] }), 'x (demo).blocks[1].id b is listed twice');
+  const picker = (prop) => problem({ blocks: [{ id: 'b', label: 'B', props: [prop] }] });
+  const own = "names one of the app's own collections (^[a-z][a-z0-9_-]{0,63}$), on a record or records prop only";
+  const most = 'max is the most records a list picker takes, an integer from 1 to 50; a picker has no min';
+  assert.equal(picker({ id: 'r', type: 'records', label: 'R' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
+  assert.equal(picker({ id: 'r', type: 'records', label: 'R', collection: 'apps/other/x' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
+  assert.equal(picker({ id: 'p', type: 'products', label: 'P', collection: 'x' }), `x (demo).blocks[0] (b).props[0] (p).collection ${own}`);
+  assert.equal(picker({ id: 'p', type: 'products', label: 'P', max: 51 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);
+  assert.equal(picker({ id: 'p', type: 'product', label: 'P', max: 2 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);
+  assert.equal(picker({ id: 'p', type: 'product', label: 'P', default: 'x' }), "x (demo).blocks[0] (b).props[0] (p).default isn't allowed on a record picker");
+  assert.equal(picker({ id: 't', type: 'text', label: 'T', collection: 'x' }), "x (demo).blocks[0] (b).props[0] (t).collection is a record or records prop's");
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B', component: 'Card' }] }), 'x (demo).blocks[0] (b).component names a component (^[A-Za-z0-9_-]{1,64}$) of a block whose render is "component", and only of one');
 });
 
@@ -116,6 +126,27 @@ test('readAppBlocks keeps a valid entry: labels cleaned, origins once, select op
   assert.deepEqual(r.app.connect, ['https://api.test']);
   assert.deepEqual(r.app.img, ['data:']);
   assert.equal(r.app.blocks[0].props.length, 2);
+});
+
+test('readAppBlocks keeps record pickers: a list picker\'s max (10 when unset), a records picker\'s collection, no default', () => {
+  const r = readAppBlocks({
+    app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js',
+    blocks: [{ id: 'b', label: 'B', props: [
+      { id: 'product', type: 'product', label: 'Product' },
+      { id: 'products', type: 'products', label: 'Products' },
+      { id: 'categories', type: 'categories', label: 'Categories', max: 3 },
+      { id: 'packages', type: 'records', label: 'Packages', collection: 'packages', max: 50 },
+      { id: 'pkg', type: 'record', label: 'Package', collection: 'packages' },
+    ] }],
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.app.blocks[0].props, [
+    { id: 'product', type: 'product', label: 'Product' },
+    { id: 'products', type: 'products', label: 'Products', max: 10 },
+    { id: 'categories', type: 'categories', label: 'Categories', max: 3 },
+    { id: 'packages', type: 'records', label: 'Packages', max: 50, collection: 'packages' },
+    { id: 'pkg', type: 'record', label: 'Package', collection: 'packages' },
+  ]);
 });
 
 test('appFrontendOrigin is the installation origin on the store\'s domain, and nothing for another host', () => {
