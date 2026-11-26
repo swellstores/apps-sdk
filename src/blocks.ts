@@ -104,6 +104,8 @@ const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'sel
 const PICKER_TYPES = new Set(['product', 'products', 'category', 'categories', 'record', 'records']);
 const LIST_PICKER_TYPES = new Set(['products', 'categories', 'records']);
 const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+// The store's standard models: Swell answers apps/<app>/<name> with one of these when the app has no collection of that name
+const STANDARD_COLLECTIONS = new Set(['accounts', 'adsignals', 'attributes', 'carts', 'categories', 'contacts', 'content', 'coupons', 'credits', 'giftcards', 'invoices', 'orders', 'payments', 'products', 'promotions', 'purchaselinks', 'redirects', 'reportslices', 'returns', 'shipments', 'smsmessages', 'subscriptions', 'visitors']);
 const PROP_ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const ICON_RE = /^[a-z0-9-]{1,40}$/;
 const FRONTEND_LINK = 'frontend://';
@@ -143,8 +145,8 @@ function origins(v: unknown, data: boolean): string[] | null {
 function pickerOf(v: Record<string, unknown>, id: string, type: BlockPickerType, label: string, description: string | undefined): BlockProp | string {
   const list = LIST_PICKER_TYPES.has(type);
   const own = type === 'record' || type === 'records';
-  if (own ? typeof v.collection !== 'string' || !COLLECTION_RE.test(v.collection) : v.collection !== undefined) {
-    return `(${id}).collection names one of the app's own collections (${COLLECTION_RE.source}), on a record or records prop only`;
+  if (own ? typeof v.collection !== 'string' || !COLLECTION_RE.test(v.collection) || STANDARD_COLLECTIONS.has(v.collection) : v.collection !== undefined) {
+    return `(${id}).collection names one of the app's own collections (${COLLECTION_RE.source}, not a standard model's name such as products), on a record or records prop only`;
   }
   const max = v.max;
   if (v.min !== undefined || (max !== undefined && (!list || !Number.isInteger(max) || (max as number) < 1 || (max as number) > BLOCK_LIMITS.picked))) {

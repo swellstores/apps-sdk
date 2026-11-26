@@ -101,10 +101,11 @@ test('readAppBlocks refuses each broken rule, naming where', () => {
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B', props: [{ id: 's', type: 'select', label: 'S', options: [{ value: 'a', label: 'A' }], default: 'z' }] }] }), 'x (demo).blocks[0] (b).props[0] (s).default must be a value of its type');
   assert.equal(problem({ blocks: [{ id: 'b', label: 'B' }, { id: 'b', label: 'Again' }] }), 'x (demo).blocks[1].id b is listed twice');
   const picker = (prop) => problem({ blocks: [{ id: 'b', label: 'B', props: [prop] }] });
-  const own = "names one of the app's own collections (^[a-z][a-z0-9_-]{0,63}$), on a record or records prop only";
+  const own = "names one of the app's own collections (^[a-z][a-z0-9_-]{0,63}$, not a standard model's name such as products), on a record or records prop only";
   const most = 'max is the most records a list picker takes, an integer from 1 to 50; a picker has no min';
   assert.equal(picker({ id: 'r', type: 'records', label: 'R' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
   assert.equal(picker({ id: 'r', type: 'records', label: 'R', collection: 'apps/other/x' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
+  assert.equal(picker({ id: 'r', type: 'record', label: 'R', collection: 'accounts' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
   assert.equal(picker({ id: 'p', type: 'products', label: 'P', collection: 'x' }), `x (demo).blocks[0] (b).props[0] (p).collection ${own}`);
   assert.equal(picker({ id: 'p', type: 'products', label: 'P', max: 51 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);
   assert.equal(picker({ id: 'p', type: 'product', label: 'P', max: 2 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);
