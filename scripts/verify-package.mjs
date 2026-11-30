@@ -8,7 +8,7 @@ const output = resolve('.verification');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 const packed = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', output], { encoding: 'utf8' }))[0];
-for (const path of ['dist/index.js', 'dist/storefront.js', 'dist/components.js', 'dist/index.d.ts', 'dist/index.d.cts', 'dist/storefront.d.ts', 'dist/storefront.d.cts', 'dist/components.d.ts', 'dist/components.d.cts', 'dist/blocks.js', 'dist/blocks.d.ts', 'dist/blocks.d.cts', 'dist/component-frame.html']) {
+for (const path of ['dist/index.js', 'dist/storefront.js', 'dist/components.js', 'dist/index.d.ts', 'dist/index.d.cts', 'dist/storefront.d.ts', 'dist/storefront.d.cts', 'dist/components.d.ts', 'dist/components.d.cts', 'dist/blocks.js', 'dist/blocks.d.ts', 'dist/blocks.d.cts', 'dist/component-frame.html', 'dist/ai.js', 'dist/ai.d.ts', 'dist/ai.d.cts']) {
   assert.ok(packed.files.some(file => file.path === path), `Missing packed file: ${path}; run npm run build first`);
 }
 assert.ok(!packed.files.some(({ path }) => /(?:^|\/)(?:functions|function-types)(?:\.|\/)/.test(path)), 'Function runtime leaked into packed files');
@@ -30,6 +30,8 @@ for (const [mode, file] of [['NodeNext', 'consumer.mts'], ['NodeNext', 'consumer
 await writeFile(join(fixture, 'runtime.cjs'), `const assert = require('node:assert/strict');
 const root = require('@swell/apps-sdk');
 const storefront = require('@swell/apps-sdk/storefront');
+const ai = require('@swell/apps-sdk/ai');
+assert.deepEqual(Object.keys(ai).sort(), ['SKILL_TOOL', 'SwellAI', 'createAI']);
 const components = require('@swell/apps-sdk/components');
 assert.deepEqual(Object.keys(components).sort(), ['BLOCK_TOKENS', 'createComponents', 'startComponentBlocks', 'startComponentFrame']);
 const blocks = require('@swell/apps-sdk/blocks');

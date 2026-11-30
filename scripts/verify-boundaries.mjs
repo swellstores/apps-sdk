@@ -14,6 +14,7 @@ const fixtures = {
   backend: `import {SwellBackendAPI} from '@swell/apps-sdk'; export default {async fetch(r){return Response.json(await new SwellBackendAPI({storeId:'s',secretKey:'k',apiHost:'https://api.test'}).get('/products'))}}`,
   verified: `import {verifySwellContext,getStorefrontConfig,requireStoreUser} from '@swell/apps-sdk'; export default {async fetch(r,env){const context=await verifySwellContext(r.headers,{env});requireStoreUser(context);return Response.json(getStorefrontConfig(context))}}`,
   storefront: `import {createStorefrontClient} from '@swell/apps-sdk/storefront'; export default {async fetch(){return Response.json(await createStorefrontClient({storeId:'s',publicKey:'k'},{cookies:{get(){}}}).products.list())}}`,
+  ai: `import {createAI} from '@swell/apps-sdk/ai'; export default {async fetch(){return Response.json(await createAI({storeUrl:'https://s.swell.store',secretKey:'k'}).status())}}`,
   componentsHost: `import {createComponents} from '@swell/apps-sdk/components'; export const components = createComponents({storeId:'s',publicKey:'pk'});`,
   componentsFrame: `import {startComponentFrame} from '@swell/apps-sdk/components'; startComponentFrame({bundleUrl:'https://cdn.test/c.js'});`,
   componentsBlocks: `import {startComponentBlocks} from '@swell/apps-sdk/components'; startComponentBlocks({storeId:'s',publicKey:'pk',getToken:async()=>({token:'t',expires:0}),blocks:{},storefront:{}});`,
@@ -52,6 +53,7 @@ for (const [profile, resolution] of Object.entries(profiles)) {
       '@swell/apps-sdk/components': join(sdk, 'dist/components.js'),
       '@swell/apps-sdk/blocks': join(sdk, 'dist/blocks.js'),
       '@swell/apps-sdk/storefront': join(sdk, 'dist/storefront.js'),
+      '@swell/apps-sdk/ai': join(sdk, 'dist/ai.js'),
       '@swell/apps-sdk': join(sdk, 'dist/index.js'),
     } });
     assert.equal(bytes.length, baseline.outputFiles[0].contents.length);
@@ -61,7 +63,7 @@ for (const [profile, resolution] of Object.entries(profiles)) {
     await writeFile(join(output, `${label}.graph.json`), JSON.stringify(result.metafile, null, 2));
   }
 }
-for (const [entry, symbol] of [['', 'SwellBackendAPI'], ['/storefront', 'createStorefrontClient']]) {
+for (const [entry, symbol] of [['', 'SwellBackendAPI'], ['/storefront', 'createStorefrontClient'], ['/ai', 'createAI']]) {
   await assert.rejects(build({ ...baseOptions, conditions: ['browser'], stdin: { contents: `import {${symbol}} from '@swell/apps-sdk${entry}'; console.log(${symbol});`, resolveDir: fixture } }), /No matching export/);
   const result = await build({ ...baseOptions, conditions: ['browser'], stdin: { contents: `import '@swell/apps-sdk${entry}';`, resolveDir: fixture } });
   assert.match(result.outputFiles[0].text, /server-only/);
@@ -73,7 +75,7 @@ for (const [entry, symbol] of [['', 'SwellBackendAPI'], ['/storefront', 'createS
 }
 await assert.rejects(build({ ...baseOptions, stdin: { contents: `import '@swell/apps-sdk/functions';`, resolveDir: fixture } }), /not exported|Could not resolve/);
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
-assert.deepEqual(Object.keys(pkg.exports).sort(), ['.', './blocks', './components', './storefront']);
+assert.deepEqual(Object.keys(pkg.exports).sort(), ['.', './ai', './blocks', './components', './storefront']);
 const componentsBrowser = await build({ ...baseOptions, conditions: ['browser'], stdin: { contents: `import {createComponents} from '@swell/apps-sdk/components'; console.log(createComponents);`, resolveDir: fixture } });
 assert.ok(!/server-only/.test(componentsBrowser.outputFiles[0].text), 'Components resolved to the browser refusal');
 const blocksBrowser = await build({ ...baseOptions, conditions: ['browser'], stdin: { contents: `import {startBlockRegistry} from '@swell/apps-sdk/blocks'; console.log(startBlockRegistry);`, resolveDir: fixture } });
