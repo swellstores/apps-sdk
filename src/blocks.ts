@@ -31,6 +31,17 @@ export interface BlockProp {
   collection?: string;
 }
 
+/**
+ * Where the editor offers to add a block, on the merchant's say-so: a page type from its `pages`, after or before a
+ * section type, and for an inline block the section type to add it inside.
+ */
+export interface BlockPosition {
+  page: BlockPage;
+  after?: string;
+  before?: string;
+  section?: string;
+}
+
 /** A block an app declares. `component` is set for a block whose render is "component". */
 export interface Block {
   id: string;
@@ -39,6 +50,7 @@ export interface Block {
   icon?: string;
   pages?: BlockPage[];
   placements?: BlockPlacement[];
+  position?: BlockPosition;
   props?: BlockProp[];
   component?: string;
 }
@@ -97,7 +109,9 @@ const ORIGIN_RE = /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
 const INTEGRITY_RE = /^(?:sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{86}==)$/;
 const ENTRY_KEYS = new Set(['version', 'app', 'name', 'script', 'integrity', 'connect', 'img', 'blocks']);
 const DECLARED_KEYS = new Set(['version', 'script', 'integrity', 'connect', 'img', 'blocks']);
-const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'props']);
+const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'position', 'props']);
+const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
+const SECTION_TYPE_RE = /^[a-z][a-z0-9_-]{0,63}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection']);
 const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select']);
@@ -199,10 +213,28 @@ function propOf(v: unknown): BlockProp | string {
   };
 }
 
-function blockOf(b: unknown): Block | string {
+function positionOf(p: unknown, block: Pick<Block, 'pages' | 'placements'>): BlockPosition | string {
+  if (!isObj(p) || Object.keys(p).some((k) => !POSITION_KEYS.has(k))) return 'must be {page, after?, before?, section?}';
+  const { page, after, before, section } = p;
+  if (!BLOCK_PAGES.includes(page as BlockPage) || !blockAllowedOn(block, page as BlockPage)) return 'page must be a page type the block goes on';
+  for (const [key, value] of Object.entries({ after, before, section })) {
+    if (value !== undefined && (typeof value !== 'string' || !SECTION_TYPE_RE.test(value))) return `${key} must be a section type (${SECTION_TYPE_RE.source})`;
+  }
+  if (after !== undefined && before !== undefined) return 'sets after or before, not both';
+  const inline = blockPlacedAs(block, 'inline');
+  if (section !== undefined ? !inline : inline && !blockPlacedAs(block, 'section')) {
+    return 'section names the section type an inline block goes inside, and is required when it is inline only';
+  }
+  return {
+    page: page as BlockPage, ...(after !== undefined ? { after: after as string } : {}), ...(before !== undefined ? { before: before as string } : {}),
+    ...(section !== undefined ? { section: section as string } : {}),
+  };
+}
+
+function blockOf(b: unknown, onProblem?: (message: string) => void): Block | string {
   const label = isObj(b) ? text(b.label) : null;
   if (!isObj(b) || typeof b.id !== 'string' || !BLOCK_ID_RE.test(b.id) || label === null || Object.keys(b).some((k) => !BLOCK_KEYS.has(k))) {
-    return 'must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, props?}';
+    return 'must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?}';
   }
   const description = b.description === undefined ? undefined : text(b.description, BLOCK_LIMITS.description);
   if (description === null) return `(${b.id}).description must be text of 1 to ${BLOCK_LIMITS.description} characters`;
@@ -220,6 +252,9 @@ function blockOf(b: unknown): Block | string {
   if (placements !== undefined && (!Array.isArray(placements) || !placements.length || placements.some((x, i) => !BLOCK_PLACEMENTS.includes(x as BlockPlacement) || placements.indexOf(x) !== i))) {
     return `(${b.id}).placements must be a non-empty list of ${BLOCK_PLACEMENTS.join(', ')}, each once`;
   }
+  // A position only steers the editor's offer, so one that breaks its rules is left out and the block kept
+  const position = b.position === undefined ? undefined : positionOf(b.position, { pages: pages as BlockPage[] | undefined, placements: placements as BlockPlacement[] | undefined });
+  if (typeof position === 'string') onProblem?.(`(${b.id}).position ${position}; left out`);
   if (b.props !== undefined && (!Array.isArray(b.props) || b.props.length > BLOCK_LIMITS.props)) return `(${b.id}).props must be a list of at most ${BLOCK_LIMITS.props}`;
   const props: BlockProp[] = [];
   for (const [i, p] of ((b.props as unknown[] | undefined) ?? []).entries()) {
@@ -230,7 +265,8 @@ function blockOf(b: unknown): Block | string {
   }
   return {
     id: b.id, label, ...(description ? { description } : {}), ...(b.icon ? { icon: b.icon as string } : {}),
-    ...(pages !== undefined ? { pages: pages as BlockPage[] } : {}), ...(placements !== undefined ? { placements: placements as BlockPlacement[] } : {}), ...(b.props !== undefined ? { props } : {}), ...(component ? { component: b.component as string } : {}),
+    ...(pages !== undefined ? { pages: pages as BlockPage[] } : {}), ...(placements !== undefined ? { placements: placements as BlockPlacement[] } : {}),
+    ...(position !== undefined && typeof position !== 'string' ? { position } : {}), ...(b.props !== undefined ? { props } : {}), ...(component ? { component: b.component as string } : {}),
   };
 }
 
@@ -276,7 +312,7 @@ export function readAppBlocks(v: unknown, options: ReadOptions = {}): ReadResult
   const blocks: Block[] = [];
   const dropped: string[] = [];
   for (const [i, b] of v.blocks.slice(0, BLOCK_LIMITS.blocks).entries()) {
-    const block = blockOf(b);
+    const block = blockOf(b, (message) => options.onProblem?.(`${at} (${app}).blocks[${i}] ${message}`));
     if (typeof block === 'string') return fail(`${at} (${app}).blocks[${i}] ${block}`);
     if (blocks.some((x) => x.id === block.id) || dropped.includes(block.id)) return fail(`${at} (${app}).blocks[${i}].id ${block.id} is listed twice`);
     if (isComponentBlock(block) && !options.frame) dropped.push(block.id);

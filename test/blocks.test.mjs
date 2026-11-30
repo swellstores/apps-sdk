@@ -56,7 +56,7 @@ test('readInstalledBlocks skips uninstalled, inactive and undeclared installatio
   ] }, { origin, onProblem: (m) => problems.push(m) });
   assert.deepEqual(apps, []);
   assert.deepEqual(problems, [
-    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, props?}; left out',
+    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?}; left out',
     'the installed app "block_demo"\'s storefront.embeds.script must be a frontend:// link on the app\'s frontend; left out',
     'the installed app "block_demo"\'s storefront.embeds must be {version?, script?, integrity?, connect?, img?, blocks}; left out',
   ]);
@@ -148,6 +148,28 @@ test('readAppBlocks keeps record pickers: a list picker\'s max (10 when unset), 
     { id: 'packages', type: 'records', label: 'Packages', max: 50, collection: 'packages' },
     { id: 'pkg', type: 'record', label: 'Package', collection: 'packages' },
   ]);
+});
+
+test('readAppBlocks keeps a block\'s position, and leaves out one that breaks its rules but keeps the block', () => {
+  const read = (block) => {
+    const problems = [];
+    const r = readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', ...block }] }, { at: 'x', onProblem: (m) => problems.push(m) });
+    assert.equal(r.ok, true);
+    return [r.app.blocks[0].position, problems];
+  };
+  assert.deepEqual(read({ pages: ['product'], position: { page: 'product', after: 'product_details' } }), [{ page: 'product', after: 'product_details' }, []]);
+  assert.deepEqual(read({ position: { page: 'cart', before: 'cart_items' } }), [{ page: 'cart', before: 'cart_items' }, []]);
+  assert.deepEqual(read({ placements: ['inline'], position: { page: 'product', section: 'product_details' } }), [{ page: 'product', section: 'product_details' }, []]);
+  const dropped = (position, why, over = {}) => assert.deepEqual(read({ ...over, position }), [undefined, [`x (demo).blocks[0] (b).position ${why}; left out`]], JSON.stringify(position));
+  dropped('product', 'must be {page, after?, before?, section?}');
+  dropped({ page: 'product', slot: 'main' }, 'must be {page, after?, before?, section?}');
+  dropped({ page: 'account' }, 'page must be a page type the block goes on');
+  dropped({ page: 'cart' }, 'page must be a page type the block goes on', { pages: ['product'] });
+  dropped({ page: 'home', after: 'Hero' }, 'after must be a section type (^[a-z][a-z0-9_-]{0,63}$)');
+  dropped({ page: 'home', after: 'hero', before: 'footer' }, 'sets after or before, not both');
+  const inline = 'section names the section type an inline block goes inside, and is required when it is inline only';
+  dropped({ page: 'home', section: 'hero' }, inline);
+  dropped({ page: 'home' }, inline, { placements: ['inline'] });
 });
 
 test('appFrontendOrigin is the installation origin on the store\'s domain, and nothing for another host', () => {
