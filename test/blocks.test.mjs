@@ -165,7 +165,8 @@ test('readAppBlocks keeps a block\'s position, and leaves out one that breaks it
   dropped({ page: 'product', slot: 'main' }, 'must be {page, after?, before?, section?}');
   dropped({ page: 'account' }, 'page must be a page type the block goes on');
   dropped({ page: 'cart' }, 'page must be a page type the block goes on', { pages: ['product'] });
-  dropped({ page: 'home', after: 'Hero' }, 'after must be a section type (^[a-z][a-z0-9_-]{0,63}$)');
+  dropped({ page: 'home', after: 'Hero' }, 'after must be a type name (^[a-z][a-z0-9_]{0,63}$)');
+  dropped({ page: 'home', before: 'hero-banner' }, 'before must be a type name (^[a-z][a-z0-9_]{0,63}$)');
   dropped({ page: 'home', after: 'hero', before: 'footer' }, 'sets after or before, not both');
   const inline = 'section names the section type an inline block goes inside, and is required when it is inline only';
   dropped({ page: 'home', section: 'hero' }, inline);

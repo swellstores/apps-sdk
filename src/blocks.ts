@@ -111,7 +111,7 @@ const ENTRY_KEYS = new Set(['version', 'app', 'name', 'script', 'integrity', 'co
 const DECLARED_KEYS = new Set(['version', 'script', 'integrity', 'connect', 'img', 'blocks']);
 const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'position', 'props']);
 const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
-const SECTION_TYPE_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+const SECTION_TYPE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection']);
 const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select']);
@@ -218,7 +218,7 @@ function positionOf(p: unknown, block: Pick<Block, 'pages' | 'placements'>): Blo
   const { page, after, before, section } = p;
   if (!BLOCK_PAGES.includes(page as BlockPage) || !blockAllowedOn(block, page as BlockPage)) return 'page must be a page type the block goes on';
   for (const [key, value] of Object.entries({ after, before, section })) {
-    if (value !== undefined && (typeof value !== 'string' || !SECTION_TYPE_RE.test(value))) return `${key} must be a section type (${SECTION_TYPE_RE.source})`;
+    if (value !== undefined && (typeof value !== 'string' || !SECTION_TYPE_RE.test(value))) return `${key} must be a type name (${SECTION_TYPE_RE.source})`;
   }
   if (after !== undefined && before !== undefined) return 'sets after or before, not both';
   const inline = blockPlacedAs(block, 'inline');
