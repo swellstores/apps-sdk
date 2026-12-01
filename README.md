@@ -351,10 +351,11 @@ const apps = readInstalledBlocks(installations, {
 
 blockAllowedOn(block, 'product');       // where a merchant may place a block, and where it renders
 blockPlacedAs(block, 'inline');         // offered inside sections that accept app blocks; 'section': as a section of its own
+block.position;                         // { page, after?, before?, section? }: where to offer adding it, never placed without the merchant
 const csp = blockCspSources(scriptApps, componentApps); // { scriptSrc, connectSrc, imgSrc, frameSrc }
 ```
 
-Each app has its blocks, its script (an https URL on its installation's frontend) with its `integrity`, the third-party `connect` and `img` origins its script uses, and for `component` blocks the `frame` origin they load from. `readAppBlocks` reads one entry whose `script` is already an https URL.
+Each app has its blocks, its script (an https URL on its installation's frontend) with its `integrity`, the third-party `connect` and `img` origins its script uses, and for `component` blocks the `frame` origin they load from. `readAppBlocks` reads one entry whose `script` is already an https URL. A block's `position` only steers the editor's offer, so one that breaks its rules is left out (`onProblem` says so) and the block kept.
 
 Render each placed block as `<div class="swell-app-block" data-app-block="<app>/<block>" data-app-props="<json>">…fallback…</div>`, load each app's script once on pages that hold its `script` blocks, and start the runtimes:
 
