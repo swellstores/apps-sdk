@@ -99,6 +99,46 @@ External servers can supply `storeId`, `publicKey` and `swell-js` options such a
 `url`, `locale` or `currency` directly as the config. Only the `/storefront` entry
 loads the `swell-js` runtime.
 
+### AI
+
+Apps that declare the `use_ai` permission call Swell's AI gateway. They name a task, never a provider
+or a model: `swell-design` for writing and design, `swell-data` for working with store data, and
+`swell-image` for images. The store chooses the model that runs each, and each call is charged to the store.
+
+```ts
+import { createAI } from '@swell/apps-sdk/ai';
+
+const ai = createAI({ context });
+
+const reply = await ai.messages.create({
+  model: 'swell-data',
+  max_tokens: 2000,
+  messages: [{ role: 'user', content: 'Which products are low on stock?' }],
+  swell: { effort: 'low' },
+});
+// reply.swell: { task, model, cost_micros }
+```
+
+Requests and responses take the Messages shape. `messages.stream` yields the stream's events, then
+a final `{ type: 'swell' }` event. `status()` says whether AI is available and enabled for the app.
+Gateway errors reject as `SwellError` with Swell's `code`, such as `ai_not_enabled`.
+
+The client calls the model once per request; your app runs its own tool loop. For a dashboard user,
+start a run with the request's Swell-Context header. Its token calls the Backend API with only what
+both your app's permissions and the user's role allow:
+
+```ts
+const { run, token } = await ai.runs.start(request.headers.get('Swell-Context'));
+const backend = new SwellBackendAPI({ storeId: context.storeId, apiHost: context.apiHost, accessToken: token });
+// Send swell: { run } with each of the run's messages.
+```
+
+`swell: { skills: ['swell-backend-api'] }` gives the model Swell's skills and a `swell_skill` tool.
+Answer its tool uses with `ai.skills.answer(toolUse, skills)`.
+
+For an external server, pass `{ storeUrl, secretKey }`: the store's URL, such as
+`https://my-store.swell.store`, and your app's secret key.
+
 ### Browser configuration
 
 Send the public config from `getStorefrontConfig` to your browser app through a

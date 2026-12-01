@@ -55,6 +55,16 @@
       "browser": "./dist/browser-refusal.js",
       "default": "./dist/storefront.js"
     },
+    "./ai": {
+      "types": {
+        "import": "./dist/ai.d.ts",
+        "require": "./dist/ai.d.cts"
+      },
+      "workerd": "./dist/ai.js",
+      "node": "./dist/ai.js",
+      "browser": "./dist/browser-refusal.js",
+      "default": "./dist/ai.js"
+    },
     "./components": {
       "types": {
         "import": "./dist/components.d.ts",
@@ -73,6 +83,7 @@
   "sideEffects": [
     "./dist/index.js",
     "./dist/storefront.js",
+    "./dist/ai.js",
     "./dist/guard.js",
     "./dist/browser-refusal.js"
   ]

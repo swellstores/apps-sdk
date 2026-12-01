@@ -2,6 +2,8 @@ import { SwellBackendAPI, SwellError, getStorefrontConfig, requireStoreUser, ver
 import type { SwellCollection, SwellRequestContext, StoreUser, SwellHeadersEnv, SwellData, TransactionOperation, TransactionOptions, SwellWebhook, VerifySwellWebhookOptions } from '@swell/apps-sdk';
 import { createStorefrontClient } from '@swell/apps-sdk/storefront';
 import type { CookieOptions } from '@swell/apps-sdk/storefront';
+import { createAI } from '@swell/apps-sdk/ai';
+import type { SwellAIMessage, SwellAIRun } from '@swell/apps-sdk/ai';
 import type { PublicConfig, SwellClient } from 'swell-js';
 const headers = new Headers();
 const config: PublicConfig = { storeId: 's', publicKey: 'pk' };
@@ -143,3 +145,9 @@ blockAllowedOn({ pages: ['product'] }, 'checkout');
 const stopRegistry: () => void = startBlockRegistry({ apps: ['a'], storefront: { storeId: 's', storefrontId: 'f', mode: 'preview' }, attribute: 'data-app-embed' });
 const stopComponents: () => void = startComponentBlocks({ storeId: 's', publicKey: 'pk', getToken: async (): Promise<ComponentToken> => ({ token: 't', expires: 0 }), blocks: { 'a/c': { component: 'Card', title: 'Card' } }, storefront: {} });
 function banner(element: HTMLElement, context: BlockMountContext) { element.textContent = `${context.app}/${context.block} ${context.proxy}`; }
+
+const ai = createAI({ storeUrl: 'https://s.swell.store', secretKey: 'k' });
+const reply: Promise<SwellAIMessage> = ai.messages.create({ model: 'swell-data', max_tokens: 100, messages: [], swell: { effort: 'low', skills: ['swell-app'] } });
+const run: Promise<SwellAIRun> = ai.runs.start('context');
+// @ts-expect-error apps name a task, never a provider's model
+ai.messages.create({ model: 'claude-opus-5-5', max_tokens: 1, messages: [] });
