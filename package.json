@@ -1,6 +1,6 @@
 {
   "name": "@swell/apps-sdk",
-  "version": "2.1.6",
+  "version": "2.1.7",
   "description": "Server SDK for Swell apps.",
   "type": "module",
   "license": "MIT",
