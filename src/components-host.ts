@@ -173,6 +173,10 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
   let destroyed = false;
   // The component has rendered once: a later frame error leaves it usable, and in the Tab order
   let rendered = false;
+  // The frame takes its place in the covered viewport before the host covers it, and says so with `placed`
+  let staged = false;
+  // The frame asked for overlay and has its place: the viewport is covered when it answers `placed`
+  let opening = false;
   const { promise: ready, resolve: markReady, reject: failReady } = deferred();
   // Settles on the frame's own `ready` message, so a frame that starts after the start timeout still serves `emit`
   const { promise: live, resolve: markLive, reject: failLive } = deferred();
@@ -205,6 +209,12 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
   const focusFrame = () => {
     placed.iframe.focus();
     send({ type: 'focus' });
+  };
+  // Covers the viewport with the frame, or puts it back in the page, and tells the frame its place
+  const cover = (on: boolean) => {
+    send({ type: 'rect', rect: placed.setOverlay(on) });
+    // The component's modal takes focus, unless focus is already in its frame
+    if (on && placeholder.ownerDocument.activeElement !== placed.iframe) focusFrame();
   };
 
   // Throws when the message cannot be cloned
@@ -272,9 +282,11 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
       case 'hello':
         clearTimeout(startTimer);
         showsTheme = Boolean(message.themes);
+        staged = message.staged === true;
         placed.iframe.style.colorScheme = showsTheme ? props.theme : 'normal';
         if (greeted) {
           // The frame reloaded: its new runtime starts without overlay and cannot answer earlier events
+          opening = false;
           placed.setOverlay(false);
           rejectPending(new Error('Component reloaded'));
         }
@@ -309,11 +321,17 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
         return;
       case 'overlay': {
         const on = message.on === true;
-        send({ type: 'rect', rect: placed.setOverlay(on) });
-        // The component's modal takes focus, unless focus is already in its frame
-        if (on && placeholder.ownerDocument.activeElement !== placed.iframe) focusFrame();
+        // A frame that moves its root as its size changes gets its place first, while it is still in the page: its
+        // first frame over the viewport then shows the component where it was. An older one is covered at once
+        opening = on && staged;
+        if (opening) send({ type: 'rect', rect: placed.place() });
+        else cover(on);
         return;
       }
+      case 'placed':
+        if (opening) cover(true);
+        opening = false;
+        return;
       case 'result': {
         const call = pending.get(message.call);
         if (!call) return;

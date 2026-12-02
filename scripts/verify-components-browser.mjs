@@ -96,6 +96,26 @@ const CONFINED_PAGE = `<!doctype html>
 </script>
 </body></html>`;
 
+// Like the admin's page of an app: a bar fixed over a scroller, and a sticky bar at the scroller's top. The
+// component scrolls under both
+const BARS_PAGE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Bars host</title></head>
+<body style="margin:0;background:rgb(255,255,255)">
+<div style="position:fixed;top:0;left:0;right:0;height:50px;background:rgb(0,0,255)"></div>
+<main id="main" style="position:fixed;top:50px;left:0;right:0;bottom:0;overflow:hidden auto">
+  <div style="position:sticky;top:0;height:100px;background:rgb(0,128,0);z-index:10"></div>
+  <div style="height:300px"></div>
+  <div id="slot" style="margin:0 40px"></div>
+  <div style="height:2000px"></div>
+</main>
+<script type="module">
+  import { createComponents } from '/dist/components.js';
+  const components = createComponents({ storeId: 'demo', publicKey: 'pk_test', url: location.origin });
+  await components.mount('#slot', { app: 'demo', component: 'Covered' }).ready;
+  window.mounted = true;
+</script>
+</body></html>`;
+
 // One component with the host's UI kit config; ?component=Name picks it
 const UI_PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>UI kit host</title></head>
@@ -167,23 +187,32 @@ const openQuietModal = html => `window.openModal = () => { const modal = documen
 const openBareFrame = "window.openModal = () => { const frame = document.createElement('iframe'); frame.id = 'bare'; frame.srcdoc = '<input id=otp>'; Object.assign(frame.style, { position: 'fixed', inset: '0', width: '100vw', height: '100vh', border: '0' }); document.body.appendChild(frame); };";
 // A 3DS challenge: the payment SDK's modal holds the bank's page in a nested frame
 const TDS = '<iframe id="tds" srcdoc="<input id=otp>" style="height:40px"></iframe>';
-// A button whose list opens under it, 200px high, in a shadow root as the UI kit's selects have theirs, and keeps
-// to the button when the window resizes, as the kit's lists do
-const DROPDOWN_BUNDLE = `
+// A button whose list opens under it, 200px high, or over it when the window has no room under it, in a shadow
+// root as the UI kit's selects have theirs, and keeps to the button when the window resizes, as the kit's lists
+// do; `before` is markup above the button
+const dropdownBundle = (before = '') => `
 export function mount(root) {
+  root.innerHTML = ${JSON.stringify(before)};
   const host = document.createElement('div');
   root.appendChild(host);
   const shadow = host.attachShadow({ mode: 'open' });
-  shadow.innerHTML = '<button id="open">Open</button><div id="list" popover="auto" style="position:fixed;inset:auto;margin:0;padding:0;border:0;width:160px;height:200px">List</div>';
+  shadow.innerHTML = '<button id="open" style="display:block;height:30px">Open</button><div id="list" popover="auto" style="position:fixed;inset:auto;margin:0;padding:0;border:0;width:160px;height:200px;background:rgb(255,255,0)">List</div>';
   const button = shadow.getElementById('open');
   const list = shadow.getElementById('list');
-  const place = () => { const box = button.getBoundingClientRect(); list.style.top = box.bottom + 'px'; list.style.left = box.left + 'px'; };
+  const place = () => {
+    const box = button.getBoundingClientRect();
+    list.style.top = (innerHeight - box.bottom >= 200 ? box.bottom : box.top - 200) + 'px';
+    list.style.left = box.left + 'px';
+  };
   button.addEventListener('click', () => { list.showPopover(); place(); });
   addEventListener('resize', place);
 }
 export function update() {}
 export function unmount(root) { root.innerHTML = ''; }
 `;
+const DROPDOWN_BUNDLE = dropdownBundle();
+// A red card, 240px high, above the button
+const COVERED_BUNDLE = dropdownBundle('<div style="height:240px;background:rgb(255,0,0)"></div>');
 const FOCUS_BUNDLES = {
   Dropdown: DROPDOWN_BUNDLE,
   Two: mod('<input id="x"><input id="y">'),
@@ -211,7 +240,7 @@ export function mount(root, props) {
 export function update() {}
 export function unmount() {}
 `;
-const BUNDLES = { Echo: ECHO_BUNDLE, Paragraphs: PARAGRAPHS_BUNDLE, Empty: EMPTY_BUNDLE, Kit: KIT_BUNDLE, KitBroken: KIT_BUNDLE, ...FOCUS_BUNDLES };
+const BUNDLES = { Echo: ECHO_BUNDLE, Paragraphs: PARAGRAPHS_BUNDLE, Empty: EMPTY_BUNDLE, Kit: KIT_BUNDLE, KitBroken: KIT_BUNDLE, Covered: COVERED_BUNDLE, ...FOCUS_BUNDLES };
 // Components whose config has ui: true, with the kit URL the platform answers for them: on another origin than the
 // frame, as the platform serves it, or a URL that fails
 const UI_URLS = { Kit: () => `${hostOrigin}/ui/v1/index.js`, KitBroken: () => `${hostOrigin}/ui/v1/missing.js` };
@@ -224,6 +253,7 @@ const hostServer = createServer(async (req, res) => {
   if (pathname === '/focus') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(FOCUS_PAGE);
   if (pathname === '/modal') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(MODAL_PAGE);
   if (pathname === '/confined') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(CONFINED_PAGE);
+  if (pathname === '/bars') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(BARS_PAGE);
   if (pathname === '/ui') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(UI_PAGE);
   if (pathname.startsWith('/ui/')) {
     kitRequests.push(pathname);
@@ -592,6 +622,82 @@ async function dropdownCase() {
   });
 }
 
+// The colors of a PNG at points of a 1000px wide page, as 'r,g,b', read in a page of its own
+async function colorsAt(reader, png, points) {
+  return reader.evaluate(async ({ png, points }) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const scale = image.width / 1000;
+    return points.map(([x, y]) => context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data.slice(0, 3).join(','));
+  }, { png, points });
+}
+
+async function coveredCase() {
+  // A component partly under the page's bars stays under them while its list is open, and no frame the browser
+  // shows while the list opens or closes has the component anywhere but at its place, or the list in the frame's
+  // own box, where it opens over the card
+  await attempt(async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    const reader = await browser.newPage();
+    page.on('pageerror', error => pageErrors.push(error));
+    try {
+      await page.goto(`${hostOrigin}/bars`);
+      await page.waitForFunction(() => window.mounted === true && document.querySelector('#slot').getBoundingClientRect().height > 0, null, { timeout: 15000 });
+      const frame = page.frames().find(item => item.url().startsWith(frameOrigin));
+      // The card's top 150px go under the bars: 50px past the scroller's edge, 100px under its sticky bar
+      await page.evaluate(() => {
+        const main = document.querySelector('#main');
+        main.scrollTop += document.querySelector('#slot').getBoundingClientRect().top;
+      });
+      await page.waitForFunction(() => Math.round(document.querySelector('#slot').getBoundingClientRect().top) === 0);
+      await settled(page);
+      // Every frame shows the bars, the page beside the component, and the card from the sticky bar's edge down
+      const always = [[[500, 25], '0,0,255'], [[500, 100], '0,128,0'], [[5, 200], '255,255,255'], [[995, 200], '255,255,255'], [[60, 200], '255,0,0'], [[940, 200], '255,0,0']];
+      const frames = [];
+      const cdp = await page.context().newCDPSession(page);
+      cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+        frames.push(data);
+        cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      });
+      await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+      // The first frames can be from before the scroll
+      await page.waitForTimeout(300);
+      frames.length = 0;
+      for (let round = 0; round < 3; round++) {
+        await frame.locator('#open').click();
+        await page.waitForFunction(() => document.querySelector('iframe').matches(':popover-open'));
+        await page.waitForTimeout(200);
+        if (round === 0) {
+          // The list is in the frame's top layer: it shows past the cut that keeps the card under the bars
+          const [list] = await colorsAt(reader, (await page.screenshot()).toString('base64'), [[120, 370]]);
+          assert.equal(list, '255,255,0', 'the open list does not show');
+        }
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('iframe').matches(':popover-open') && document.querySelectorAll('[inert]').length === 0);
+        await page.waitForTimeout(200);
+      }
+      await cdp.send('Page.stopScreencast');
+      assert.ok(frames.length >= 6, `the browser showed only ${frames.length} frames`);
+      const wrong = [];
+      for (const [index, png] of frames.entries()) {
+        const colors = await colorsAt(reader, png, always.map(([point]) => point));
+        const off = always.flatMap(([point, want], at) => (colors[at] === want ? [] : [`(${point}) is ${colors[at]}, not ${want}`]));
+        if (off.length) wrong.push(`frame ${index + 1} of ${frames.length}: ${off.join('; ')}`);
+      }
+      assert.deepEqual(wrong, [], 'the component showed out of its place');
+    } finally {
+      await page.close();
+      await reader.close();
+    }
+  });
+}
+
 async function uiCases() {
   const open = async (component) => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
@@ -686,6 +792,7 @@ try {
   await wideCase();
   await hostTextCase();
   await dropdownCase();
+  await coveredCase();
   await uiCases();
   assert.deepEqual(failures, [], `failures:\n${failures.join('\n')}`);
 

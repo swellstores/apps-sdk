@@ -7,11 +7,24 @@ export const PROTOCOL = 'swell:component';
 export const PROTOCOL_VERSION = 1;
 export const TOKEN_HEADER = 'Swell-Component-Token';
 
+/**
+ * The edges, in the host viewport, past which the host's page hides the component: the bottom of a sticky bar over
+ * it, or an edge of its scroller. A side without an edge is not hidden.
+ */
+export interface Clip {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+}
+
 /** Placeholder position in the host viewport. */
 export interface Rect {
   readonly top: number;
   readonly left: number;
   readonly width: number;
+  // Optional: none when the page hides no part of the component, and an older host sends none
+  readonly clip?: Clip;
 }
 
 /** Component props as sent over postMessage: data only. */
@@ -55,13 +68,16 @@ export type HostMessage =
   | { type: 'focus' };
 
 export type FrameMessage =
-  // themes: the frame shows the theme prop, which a frame runtime older than 2.0.0-alpha.9 does not
-  | { type: 'hello'; themes?: boolean }
+  // themes: the frame shows the theme prop, which a frame runtime older than 2.0.0-alpha.9 does not.
+  // staged: the frame answers an overlay's first rect with `placed` and takes that place when its size changes, so
+  // the host covers the viewport only after `placed`; an older frame runtime is covered at once
+  | { type: 'hello'; themes?: boolean; staged?: boolean }
   | { type: 'ready' }
   | { type: 'change'; value: unknown }
   | { type: 'validity'; error: string | null }
   | { type: 'resize'; height: number }
   | { type: 'overlay'; on: boolean }
+  | { type: 'placed' }
   | { type: 'result'; call: number; result?: unknown; error?: string }
   | { type: 'call'; call: number; name: string; data: unknown }
   | { type: 'error'; message: string };

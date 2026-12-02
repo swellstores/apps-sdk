@@ -33,6 +33,12 @@ function isModule(value: unknown): value is ComponentModule {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+// How long the root waits for the frame's size to change before it moves anyway: a frame as large in the page as
+// over the viewport never changes size
+const SETTLE_MS = 1000;
+// Farther than any edge of the root
+const FAR = 1e6;
+
 /** The UI kit module defines this global. */
 interface SwellUI {
   configure(config: object): void;
@@ -194,7 +200,17 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     }
   };
 
-  const placeRoot = (rect: Rect) => Object.assign(target.style, { position: 'absolute', top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px` });
+  // The root at its place in the host viewport, which the frame covers. The page's edges over the component are the
+  // viewport's too: past them the root is cut off, so the component does not show over a bar it was under. A popover
+  // of the component is in the top layer, which the cut does not reach.
+  const placeRoot = ({ top, left, width, clip }: Rect) => {
+    const edge = (at: number | undefined, origin: number, far: number) => `${typeof at === 'number' ? at - origin : far}px`;
+    const [t, r, b, l] = [edge(clip?.top, top, -FAR), edge(clip?.right, left, FAR), edge(clip?.bottom, top, FAR), edge(clip?.left, left, -FAR)];
+    Object.assign(target.style, {
+      position: 'absolute', top: `${top}px`, left: `${left}px`, width: `${width}px`,
+      clipPath: clip ? `polygon(${l} ${t}, ${r} ${t}, ${r} ${b}, ${l} ${b})` : '',
+    });
+  };
 
   const focusModal = () => blocker && firstTabbable(blocker as HTMLElement)?.focus();
 
@@ -202,6 +218,70 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   // component's box. Only a modal takes the component's controls and focus: a popover belongs to them.
   let modal = false;
   let popover = false;
+
+  // The root is in the frame's own flow while the frame is in the host's page, and at its place in the host
+  // viewport while the frame covers it. The host changes the frame's size a moment after it answers, so the root
+  // moves with the size, before that size is first painted: with the root at the other size's place the component
+  // would show at the viewport's corner, or nowhere.
+  // The place the host last sent in this overlay
+  let spot: Rect | null = null;
+  // The root is at its place in the viewport
+  let covered = false;
+  // This overlay's first place is answered: the host covers the viewport at `placed`
+  let answered = false;
+  // The size changed before this overlay's first place came: a host that does not wait for `placed` covers already
+  let resized = false;
+  let settle = 0;
+  // A popover that opens while the frame is in the page would show in the frame's own box, out of its place, for
+  // the frames the host takes to cover the viewport: it is see-through until the root is at its place. It keeps
+  // focus, which a list takes as it opens, and a transition cannot fade it out instead.
+  let veil: CSSStyleSheet | null = null;
+  let veiled: (Document | ShadowRoot)[] = [];
+  let unveiling = 0;
+  const unveil = () => {
+    win.clearTimeout(unveiling);
+    for (const root of veiled) root.adoptedStyleSheets = root.adoptedStyleSheets.filter(sheet => sheet !== veil);
+    veiled = [];
+  };
+  const veilPopovers = (roots: (Document | ShadowRoot)[]) => {
+    unveil();
+    if (!veil) {
+      veil = new win.CSSStyleSheet();
+      veil.replaceSync(':popover-open, :popover-open::backdrop { opacity: 0 !important; transition: none !important; }');
+    }
+    for (const root of roots) root.adoptedStyleSheets = [...root.adoptedStyleSheets, veil];
+    veiled = roots;
+    // A host that never covers the viewport must not keep the popover unseen
+    unveiling = win.setTimeout(unveil, SETTLE_MS);
+  };
+  const cover = () => {
+    win.clearTimeout(settle);
+    if (!spot) return;
+    covered = true;
+    placeRoot(spot);
+    // An open popover places itself against the component on resize, as the UI kit's lists do
+    if (popover) win.dispatchEvent(new win.Event('resize'));
+    unveil();
+  };
+  const uncover = () => {
+    win.clearTimeout(settle);
+    covered = false;
+    Object.assign(target.style, { position: '', top: '', left: '', width: '', clipPath: '' });
+    reportHeight();
+  };
+  // A box that fills the frame tells its size: a resize observer runs after a new size is laid out and before it is
+  // painted, in every browser. The resize event comes a frame later in Chromium, and an animation frame comes
+  // before the layout in Firefox. It is outside the body, which is the component's.
+  const frameSize = document.createElement('swell-frame-size');
+  frameSize.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none';
+  document.documentElement.appendChild(frameSize);
+  new win.ResizeObserver(() => {
+    if (overlay === covered) return;
+    if (!overlay) uncover();
+    else if (spot) cover();
+    else resized = true;
+  }).observe(frameSize);
+
   const applyOverlay = (modalOpened = false) => {
     // The component's own controls are under the modal's backdrop: out of the Tab order and the pointer's reach
     if (modal) target.setAttribute('inert', '');
@@ -214,8 +294,14 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     overlay = on;
     document.documentElement.style.overflow = on ? 'hidden' : '';
     post({ type: 'overlay', on });
+    win.clearTimeout(settle);
+    spot = null;
+    answered = false;
+    resized = false;
     if (!on) {
-      Object.assign(target.style, { position: '', top: '', left: '', width: '' });
+      unveil();
+      // The root stays at its place until the host has put the frame back in the page
+      if (covered) settle = win.setTimeout(uncover, SETTLE_MS);
       lastHeight = -1;
       reportHeight();
     }
@@ -235,9 +321,11 @@ export function startComponentFrame(options: FrameOptions = {}): void {
       return false;
     }
   };
-  // Popovers in the page and in open shadow roots, where the UI kit renders the lists of its fields
-  const hasOpenPopover = (root: ParentNode): boolean =>
-    Array.from(root.querySelectorAll('*')).some(element => isOpenPopover(element) || (element.shadowRoot !== null && hasOpenPopover(element.shadowRoot)));
+  // The page and the open shadow roots, where the UI kit renders the lists of its fields, that have an open popover
+  const popoverRoots = (root: Document | ShadowRoot): (Document | ShadowRoot)[] => {
+    const elements = Array.from(root.querySelectorAll('*'));
+    return [...(elements.some(isOpenPopover) ? [root] : []), ...elements.flatMap(element => (element.shadowRoot ? popoverRoots(element.shadowRoot) : []))];
+  };
 
   // Checked after what can open or close a popover; while one is open, on every frame, as it can also close
   // without an event the frame sees, such as from a timer
@@ -245,9 +333,12 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   const checkPopover = () => {
     win.cancelAnimationFrame(popoverCheck);
     popoverCheck = win.requestAnimationFrame(() => {
-      const open = hasOpenPopover(document.body);
+      const roots = popoverRoots(document);
+      const open = roots.length > 0;
       if (open !== popover) {
         popover = open;
+        // This frame is the first to paint the popover
+        if (open && !covered) veilPopovers(roots);
         applyOverlay();
       }
       if (popover) checkPopover();
@@ -376,9 +467,18 @@ export function startComponentFrame(options: FrameOptions = {}): void {
         showHostText(message.text);
         return;
       case 'rect':
-        if (overlay) placeRoot(message.rect);
-        // An open popover places itself against the component on resize, as the UI kit's lists do
-        if (overlay && popover) win.dispatchEvent(new Event('resize'));
+        if (!overlay) return;
+        spot = message.rect;
+        if (!answered) {
+          answered = true;
+          post({ type: 'placed' });
+        }
+        // The root moves at once when the frame covers the viewport already; else when the host has covered it
+        if (covered || resized) cover();
+        else {
+          win.clearTimeout(settle);
+          settle = win.setTimeout(cover, SETTLE_MS);
+        }
         return;
       case 'focus':
         // During a modal the modal takes focus, never the component under its backdrop
@@ -394,5 +494,5 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     if (message) handle(message).catch(fail);
   });
 
-  post({ type: 'hello', themes: true });
+  post({ type: 'hello', themes: true, staged: true });
 }
