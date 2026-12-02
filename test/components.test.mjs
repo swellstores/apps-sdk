@@ -109,6 +109,47 @@ test('overlay lifts the iframe into the top layer, makes the rest of the page in
   assert.equal(moves.length, 1, 'no moves are reported after overlay');
 });
 
+// The page as elementFromPoint sees it: the iframe shows inside `shown`, except under the boxes in `over`
+function pageOver(win, iframe, box, { shown = box, over = [] } = {}) {
+  const inside = (area, x, y) => x >= area.left && x < area.right && y >= area.top && y < area.bottom;
+  iframe.getBoundingClientRect = () => ({ ...box, width: box.right - box.left, height: box.bottom - box.top });
+  win.document.elementFromPoint = (x, y) => (inside(shown, x, y) && !over.some(area => inside(area, x, y)) ? iframe : win.document.body);
+}
+const near = (actual, expected) => Math.abs(actual - expected) <= 0.25;
+
+test('the place names the edges past which the page hides the component, and overlay keeps them', async (t) => {
+  const { win, placed, iframe, moves, move } = placementSetup(t);
+  const box = { top: 100, left: 20, right: 320, bottom: 400 };
+  // A sticky bar over the top 50px, and a scroller that ends 20px above the component's bottom
+  pageOver(win, iframe, box, { shown: { ...box, bottom: 380 }, over: [{ top: 0, left: 0, right: 1024, bottom: 150 }] });
+  const { clip, ...rect } = placed.place();
+  assert.deepEqual(rect, { top: 100, left: 20, width: 300 });
+  assert.deepEqual(Object.keys(clip), ['top', 'bottom']);
+  assert.ok(near(clip.top, 150) && near(clip.bottom, 380), `the edges are off: ${JSON.stringify(clip)}`);
+  // The covering iframe hides the page from elementFromPoint: the edges stay, at their place in the viewport
+  placed.setOverlay(true);
+  win.document.elementFromPoint = () => iframe;
+  move({ top: 60 });
+  await animationFrame(win);
+  assert.deepEqual(moves, [{ top: 60, left: 20, width: 300, clip }]);
+  placed.setOverlay(false);
+  assert.equal(placed.place().clip, undefined, 'the edges are found again once the iframe is back in the page');
+});
+
+test('the place hides nothing for something over one corner, or when the component shows nowhere', (t) => {
+  const { win, placed, iframe } = placementSetup(t);
+  const box = { top: 100, left: 20, right: 320, bottom: 400 };
+  // A toast over the top right corner: the left of the component shows up to its top edge
+  pageOver(win, iframe, box, { over: [{ top: 0, left: 200, right: 1024, bottom: 160 }] });
+  assert.equal(placed.place().clip, undefined);
+  // A see-through layer over all of the page: hiding the component would lose it
+  pageOver(win, iframe, box, { over: [{ top: 0, left: 0, right: 1024, bottom: 768 }] });
+  assert.equal(placed.place().clip, undefined);
+  // Past the viewport's edge the covering iframe ends too
+  pageOver(win, iframe, { ...box, top: -80, bottom: 220 }, { shown: { top: 0, left: 0, right: 1024, bottom: 768 } });
+  assert.equal(placed.place().clip, undefined);
+});
+
 test('without the Popover API overlay is a fixed box with the top z-index', (t) => {
   const { placed, iframe } = placementSetup(t);
   iframe.showPopover = undefined;
@@ -232,6 +273,32 @@ test('frame messages resolve ready and drive change, validity, resize and overla
   receive({ type: 'overlay', on: false });
   await tick();
   assert.equal(win.document.documentElement.style.overflow, 'auto');
+});
+
+test('a frame that takes its place first is covered only after it says `placed`', async (t) => {
+  const { win, iframe, sent, receive } = embed(t);
+  const types = () => sent.map(({ message }) => message.type);
+  receive({ type: 'hello', staged: true });
+  await tick();
+  receive({ type: 'ready' });
+  win.document.documentElement.style.overflow = 'auto';
+  sent.length = 0;
+  receive({ type: 'overlay', on: true });
+  assert.deepEqual(types(), ['rect'], 'the frame gets its place');
+  assert.deepEqual([iframe.style.position, win.document.documentElement.style.overflow], ['static', 'auto'], 'the page is not covered yet');
+  receive({ type: 'placed' });
+  assert.deepEqual([iframe.style.position, win.document.documentElement.style.overflow], ['fixed', 'hidden']);
+  // The place again, as the page may have moved meanwhile, then focus for the modal
+  assert.deepEqual(types(), ['rect', 'rect', 'focus']);
+  receive({ type: 'placed' });
+  assert.deepEqual(types(), ['rect', 'rect', 'focus'], 'a repeated answer changes nothing');
+  receive({ type: 'overlay', on: false });
+  assert.deepEqual([iframe.style.position, win.document.documentElement.style.overflow], ['static', 'auto']);
+  // An overlay that ends before the frame answers never covers the page
+  receive({ type: 'overlay', on: true });
+  receive({ type: 'overlay', on: false });
+  receive({ type: 'placed' });
+  assert.equal(iframe.style.position, 'static');
 });
 
 test('emit resolves with the component result and rejects with its error', async (t) => {
@@ -787,6 +854,18 @@ function startFrame(t, { module, search, gate, bundleUrl = 'https://cdn.test/pic
   };
   const imported = [];
   if (fetch) win.fetch = fetch;
+  // happy-dom's resize observers never run. The frame watches its own size with one: `resize` runs it, as a
+  // browser does once the new size is laid out
+  const sizeObservers = [];
+  win.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(element) { if (element.localName === 'swell-frame-size') sizeObservers.push(this); }
+    disconnect() {}
+  };
+  const resize = (width, height) => {
+    win.happyDOM.setViewport({ width, height });
+    for (const observer of sizeObservers) observer.callback([]);
+  };
   startComponentFrame({
     ...(bundleUrl === null ? {} : { bundleUrl }), window: win, parent,
     importModule: async (url) => {
@@ -800,7 +879,7 @@ function startFrame(t, { module, search, gate, bundleUrl = 'https://cdn.test/pic
   const send = (message, { origin = HOST, source = parent, channel = 'c1' } = {}) =>
     win.dispatchEvent(new win.MessageEvent('message', { data: wrap(channel, message), origin, source }));
   const types = () => posted.map(({ message }) => message.type);
-  return { win, posted, calls, imported, send, types, root: () => win.document.getElementById('root') };
+  return { win, posted, calls, imported, send, types, resize, root: () => win.document.getElementById('root') };
 }
 
 test('a frame without a bundle URL asks the platform for it next to its page', async (t) => {
@@ -842,7 +921,7 @@ test('frame refuses to run outside a Swell host', (t) => {
 
 test('frame says hello, mounts the bundle with host props and reports ready', async (t) => {
   const { posted, calls, imported, send, types, root } = startFrame(t);
-  assert.deepEqual([posted[0].message.type, posted[0].message.themes, posted[0].origin], ['hello', true, HOST]);
+  assert.deepEqual([posted[0].message.type, posted[0].message.themes, posted[0].message.staged, posted[0].origin], ['hello', true, true, HOST]);
   send({ type: 'init', props: HOST_PROPS, token: null });
   await tick();
   assert.deepEqual(imported, ['https://cdn.test/picker.js']);
@@ -1248,7 +1327,7 @@ test('bundles without the module shape, and failed imports, are reported to the 
 });
 
 test('a viewport-covering fixed element switches overlay on and off', async (t) => {
-  const { win, send, posted, root } = startFrame(t);
+  const { win, send, posted, root, resize } = startFrame(t);
   send({ type: 'init', props: HOST_PROPS, token: null });
   await tick();
   const modal = win.document.createElement('div');
@@ -1259,16 +1338,111 @@ test('a viewport-covering fixed element switches overlay on and off', async (t) 
   await animationFrame(win);
   assert.equal(win.document.documentElement.style.overflow, 'hidden');
   assert.equal(root().hasAttribute('inert'), true);
-  send({ type: 'rect', rect: { top: 50, left: 10, width: 400 } });
+  // The frame answers its place, and takes it when the host has covered the viewport: its size changes then
+  send({ type: 'rect', rect: { top: 50, left: 10, width: 400, clip: { top: 150 } } });
   await tick();
+  assert.equal(posted.at(-1).message.type, 'placed');
+  assert.equal(root().style.position, '', 'the root moved in a frame that is still in the page');
+  resize(1280, 800);
   assert.deepEqual([root().style.position, root().style.top, root().style.left, root().style.width], ['absolute', '50px', '10px', '400px']);
+  // Past the page's edge over the component, 100px under the root's top, the root is cut off
+  assert.equal(root().style.clipPath, 'polygon(-1000000px 100px, 1000000px 100px, 1000000px 1000000px, -1000000px 1000000px)');
+  // A new place during overlay moves the root at once, with no second answer
+  send({ type: 'rect', rect: { top: 30, left: 10, width: 400 } });
+  await tick();
+  assert.deepEqual([root().style.top, root().style.clipPath], ['30px', '']);
+  assert.equal(posted.filter(({ message }) => message.type === 'placed').length, 1);
   modal.remove();
   await tick();
   await animationFrame(win);
   assert.deepEqual(posted.filter(({ message }) => message.type === 'overlay').map(({ message }) => message.on), [true, false]);
-  assert.equal(root().style.position, '');
   assert.equal(win.document.documentElement.style.overflow, '');
   assert.equal(root().hasAttribute('inert'), false);
+  // The root keeps its place until the host has put the frame back in the page
+  assert.equal(root().style.position, 'absolute', 'the root left its place in a frame that still covers the viewport');
+  resize(1024, 768);
+  assert.deepEqual([root().style.position, root().style.top, root().style.clipPath], ['', '', '']);
+  // A size that changes with no overlay, as the component's height does, moves nothing
+  resize(1024, 900);
+  assert.equal(root().style.position, '');
+});
+
+// A modal that covers the frame at any size
+function coverFrame(win) {
+  const modal = win.document.createElement('div');
+  modal.style.position = 'fixed';
+  modal.getBoundingClientRect = () => ({ top: 0, left: 0, width: win.innerWidth, height: win.innerHeight });
+  win.document.body.appendChild(modal);
+  return modal;
+}
+
+test('a host that covers the viewport at once: the root moves when its place comes', async (t) => {
+  const { win, send, root, resize } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  coverFrame(win);
+  await tick();
+  await animationFrame(win);
+  // An older host does not wait for `placed`: the frame covers the viewport before its place arrives
+  resize(1280, 800);
+  assert.equal(root().style.position, '');
+  send({ type: 'rect', rect: { top: 50, left: 10, width: 400 } });
+  await tick();
+  assert.deepEqual([root().style.position, root().style.top], ['absolute', '50px']);
+});
+
+test('a popover that opens in the page is unseen until the frame covers the viewport', async (t) => {
+  const { win, send, posted, resize } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  // The list of a field, in its shadow root; happy-dom opens no popovers, so the list says when it is open
+  const shadow = win.document.body.appendChild(win.document.createElement('div')).attachShadow({ mode: 'open' });
+  const list = shadow.appendChild(win.document.createElement('div'));
+  let open = true;
+  list.matches = selector => selector === ':popover-open' && open;
+  const veils = () => shadow.adoptedStyleSheets.map(sheet => sheet.cssRules[0].cssText);
+  const click = async () => {
+    win.dispatchEvent(new win.Event('click'));
+    await animationFrame(win);
+  };
+  await click();
+  assert.deepEqual([posted.at(-1).message.type, posted.at(-1).message.on], ['overlay', true]);
+  assert.equal(veils().length, 1);
+  assert.match(veils()[0], /^:popover-open, :popover-open::backdrop \{ opacity: 0 !important; transition: none !important; \}$/);
+  assert.equal(win.document.adoptedStyleSheets.length, 0, 'a root without an open popover is veiled');
+  send({ type: 'rect', rect: { top: 50, left: 10, width: 400 } });
+  await tick();
+  assert.equal(veils().length, 1, 'the popover shows before the frame covers the viewport');
+  resize(1280, 800);
+  assert.equal(veils().length, 0);
+  // One that closes before the host answers leaves no veil for the next
+  open = false;
+  await click();
+  resize(1024, 768);
+  open = true;
+  await click();
+  assert.equal(veils().length, 1);
+  open = false;
+  await click();
+  assert.equal(veils().length, 0);
+});
+
+test('a frame whose size never changes moves its root after a wait', async (t) => {
+  const { win, send, root } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  const modal = coverFrame(win);
+  await tick();
+  await animationFrame(win);
+  send({ type: 'rect', rect: { top: 50, left: 10, width: 400 } });
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(root().style.position, 'absolute');
+  modal.remove();
+  await tick();
+  await animationFrame(win);
+  assert.equal(root().style.position, 'absolute');
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(root().style.position, '');
 });
 
 test('a slow handler does not hold back other events', async (t) => {
