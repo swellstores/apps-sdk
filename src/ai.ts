@@ -81,7 +81,13 @@ export interface SwellAISkill extends SwellAIData {
   name: string;
 }
 
-export type AIOptions = {
+/** What an app may pass with one call. */
+export interface SwellAICallOptions {
+  /** Stops the call, a retry's wait included, when it aborts, such as `AbortSignal.timeout(20_000)`. */
+  signal?: AbortSignal;
+}
+
+export type AIOptions = ({
   context: SwellRequestContext; storeUrl?: never; secretKey?: never; requestId?: never;
 } | {
   context?: never;
@@ -90,7 +96,16 @@ export type AIOptions = {
   /** The app's secret key. */
   secretKey: string;
   requestId?: string;
+}) & {
+  /**
+   * How many times a call is repeated after the gateway was busy (429), timed out or failed (408, 409, 5xx), or couldn't
+   * be reached, waiting a little longer each time (default 0). A refusal, such as `ai_not_enabled`, is never repeated.
+   */
+  retries?: number;
 };
+
+const MAX_RETRIES = 5;
+const RETRY_STATUS = (status: number) => status === 408 || status === 409 || status === 429 || status >= 500;
 
 /** The tool Swell adds for `swell.skills`. */
 export const SKILL_TOOL = 'swell_skill';
@@ -104,17 +119,20 @@ export class SwellAI {
   #baseUrl: string;
   #authorization: string;
   #requestId?: string;
+  #retries: number;
 
   readonly messages = {
     /** One message. Resolves to the model's reply, with `swell`: the task, the model that ran it and its cost. */
-    create: (body: SwellAIMessageRequest): Promise<SwellAIMessage> =>
-      this.#json('POST', '/messages', { ...body, stream: false }),
+    create: (body: SwellAIMessageRequest, options?: SwellAICallOptions): Promise<SwellAIMessage> =>
+      this.#json('POST', '/messages', { ...body, stream: false }, undefined, options),
     /** One message, streamed: Messages events, then a final `{ type: 'swell' }` event. */
-    stream: (body: SwellAIMessageRequest): AsyncGenerator<SwellAIStreamEvent> => this.#stream({ ...body, stream: true }),
+    stream: (body: SwellAIMessageRequest, options?: SwellAICallOptions): AsyncGenerator<SwellAIStreamEvent> =>
+      this.#stream({ ...body, stream: true }, options),
   };
 
   readonly images = {
-    create: (body: SwellAIImageRequest): Promise<SwellAIData> => this.#json('POST', '/images', body),
+    create: (body: SwellAIImageRequest, options?: SwellAICallOptions): Promise<SwellAIData> =>
+      this.#json('POST', '/images', body, undefined, options),
   };
 
   readonly runs = {
@@ -163,36 +181,52 @@ export class SwellAI {
     this.#baseUrl = `${validateUrl(storeUrl, options.context ? 'context.adminUrl' : 'storeUrl')}/ai/v1`;
     this.#authorization = `Bearer ${secretKey}`;
     this.#requestId = options.context ? options.context.requestId : options.requestId;
+    const retries = options.retries ?? 0;
+    if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES) throw new Error(`retries must be a whole number from 0 to ${MAX_RETRIES}`);
+    this.#retries = retries;
   }
 
   /** The store's AI: whether it's available and enabled for the app, its balance, limits and instructions. */
   status(): Promise<SwellAIData> { return this.#json('GET', '/status'); }
 
-  async #fetch(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<Response> {
+  async #fetch(method: string, path: string, body?: unknown, extra: Record<string, string> = {}, { signal }: SwellAICallOptions = {}): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: this.#authorization, 'User-Agent': USER_AGENT,
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(this.#requestId ? { 'Swell-Request-ID': this.#requestId } : {}),
       ...extra,
     };
-    const response = await fetch(`${this.#baseUrl}${path}`, {
-      method, headers, redirect: 'manual', ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    if (!response.ok) {
+    const init: RequestInit = {
+      method, headers, redirect: 'manual', ...(body !== undefined ? { body: JSON.stringify(body) } : {}), ...(signal ? { signal } : {}),
+    };
+    for (let attempt = 0; ; attempt++) {
+      let response: Response;
+      try {
+        response = await fetch(`${this.#baseUrl}${path}`, init);
+      } catch (error) {
+        // Not reached: repeated unless the caller stopped it
+        if (signal?.aborted || attempt >= this.#retries) throw error;
+        await wait(retryDelay(attempt), signal);
+        continue;
+      }
+      if (response.ok) return response;
       const text = await response.text();
+      if (attempt < this.#retries && RETRY_STATUS(response.status)) {
+        await wait(retryDelay(attempt, response.headers.get('retry-after')), signal);
+        continue;
+      }
       let result;
       try { result = JSON.parse(text); } catch { result = text.trim() || `AI gateway request failed (${response.status})`; }
       throw new SwellError(result, { status: response.status });
     }
-    return response;
   }
 
-  async #json<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
-    return (await this.#fetch(method, path, body, headers)).json() as Promise<T>;
+  async #json<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>, options?: SwellAICallOptions): Promise<T> {
+    return (await this.#fetch(method, path, body, headers, options)).json() as Promise<T>;
   }
 
-  async *#stream(body: SwellAIData): AsyncGenerator<SwellAIStreamEvent> {
-    const response = await this.#fetch('POST', '/messages', body);
+  async *#stream(body: SwellAIData, options?: SwellAICallOptions): AsyncGenerator<SwellAIStreamEvent> {
+    const response = await this.#fetch('POST', '/messages', body, undefined, options);
     if (!response.body) throw new SwellError('The AI gateway sent no stream', { status: 502 });
     const decoder = new TextDecoder();
     let buffer = '';
@@ -208,6 +242,23 @@ export class SwellAI {
     const event = parseEvent(buffer + decoder.decode());
     if (event) yield event;
   }
+}
+
+/** How long to wait before repeating a call: the gateway's Retry-After (seconds) up to a minute, else 0.5 s doubling to 8 s. */
+function retryDelay(attempt: number, retryAfter?: string | null): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 60) * 1000;
+  return Math.min(500 * 2 ** attempt, 8000);
+}
+
+/** Waits `ms`, or rejects with the signal's reason when it aborts first. */
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+    const stop = () => { clearTimeout(timer); reject(signal?.reason); };
+    signal?.addEventListener('abort', stop, { once: true });
+  });
 }
 
 /** One server-sent event's data; an error event throws. */

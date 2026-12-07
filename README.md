@@ -123,6 +123,11 @@ Requests and responses take the Messages shape. `messages.stream` yields the str
 a final `{ type: 'swell' }` event. `status()` says whether AI is available and enabled for the app.
 Gateway errors reject as `SwellError` with Swell's `code`, such as `ai_not_enabled`.
 
+`messages.create`, `messages.stream` and `images.create` take `{ signal }` as a second argument, such as
+`{ signal: AbortSignal.timeout(20_000) }`. `createAI({ context, retries: 2 })` repeats a call up to twice
+after 429, 408, 409, a 5xx or a network failure, waiting longer each time and honoring `Retry-After`.
+Retries are off by default, and a refusal such as 402 or 403 is never repeated.
+
 The client calls the model once per request; your app runs its own tool loop. For a dashboard user,
 start a run with the request's Swell-Context header. Its token calls the Backend API with only what
 both your app's permissions and the user's role allow:
