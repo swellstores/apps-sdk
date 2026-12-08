@@ -91,8 +91,10 @@ function mountComponent(element: HTMLElement) {
   // @ts-expect-error mount returns the handle, not a promise
   components.mount(element, { app: 'app', component: 'ColorPicker' }).then;
   const result: Promise<{ ok: boolean }> = handle.emit<{ ok: boolean }>('submit', { cart: {} });
-  // @ts-expect-error the component name is required
+  // @ts-expect-error the component name or an extension is required
   components.mount(element, { app: 'app' });
+  const bound: ComponentHandle<{ slot?: string }> = components.mount<{ slot?: string }>(element, { app: 'app', extension: 'slot-delivery' });
+  bound.on('change', (value) => value.slot);
   // @ts-expect-error a string component cannot receive a number
   handle.update({ value: 1 });
   return result;

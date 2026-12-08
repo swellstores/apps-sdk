@@ -322,6 +322,8 @@ badge.unmount();
 
 `mount` returns the handle right away and loads the app's component list in the background. It throws only when the target element does not exist.
 
+In place of `component`, pass `extension` with the id of one of the app's extensions in `swell.json` to mount the component bound to it with `extension: { id }`, such as the component of a shipping app's own delivery option. It has the same handle, with its `value` and `change`.
+
 | Handle | Description |
 | --- | --- |
 | `ready` | Resolves when the component has mounted in its frame. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
