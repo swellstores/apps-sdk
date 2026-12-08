@@ -644,6 +644,54 @@ test('built-in payment actions win over host actions of the same name', async (t
   assert.deepEqual(sent.at(-1).message.result, { from: 'vault' });
 });
 
+const PREVIEW_REFUSAL = 'Payments run in the live checkout.';
+
+// The frame's `payment.*` methods and the deprecated `call` send the same call message
+for (const [how, options, metadata] of [
+  ['by name', { app: 'razorpay', component: 'Razorpay' }, paymentMetadata],
+  ['by place', { target: 'checkout.payment.methods' }, () => ({ components: [{ ...paymentMetadata().components[0], app: 'a1', settings: {} }] })],
+]) {
+  test(`a payment component mounted ${how} in a preview refuses both intents in the page, with no vault request`, async (t) => {
+    const vault = [];
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/intent')) { vault.push(url); return Response.json({ $status: 200, $data: { from: 'vault' } }); }
+      return Response.json(metadata());
+    };
+    t.after(() => { globalThis.fetch = nativeFetch; });
+    const win = hostWindow(t);
+    const slot = win.document.body.appendChild(win.document.createElement('div'));
+    const handle = createComponents({ storeId: 'store', publicKey: 'pk' }).mount(slot, { ...options, context: { cart: {} }, preview: true });
+    t.after(() => handle.unmount());
+    await flush();
+    const { sent, receive } = attachFrame(win);
+    receive({ type: 'hello' });
+    await tick();
+    assert.deepEqual(sent[0].message.actions.sort(), ['createIntent', 'getIntent']);
+    receive({ type: 'call', call: 1, name: 'createIntent', data: { amount: 5 } });
+    receive({ type: 'call', call: 2, name: 'getIntent', data: { id: 'pi_1' } });
+    await flush();
+    assert.deepEqual(sent.slice(-2).map(({ message }) => [message.call, message.error]), [[1, PREVIEW_REFUSAL], [2, PREVIEW_REFUSAL]]);
+    assert.deepEqual(vault, []);
+  });
+}
+
+test('built-in payment actions win over host actions of the same name in a preview too', async (t) => {
+  globalThis.fetch = async () => Response.json(paymentMetadata());
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const win = hostWindow(t);
+  const slot = win.document.body.appendChild(win.document.createElement('div'));
+  const handle = createComponents({ storeId: 'store', publicKey: 'pk' })
+    .mount(slot, { app: 'razorpay', component: 'Razorpay', context: { cart: {} }, preview: true, actions: { createIntent: () => ({ from: 'host' }) } });
+  t.after(() => handle.unmount());
+  await flush();
+  const { sent, receive } = attachFrame(win);
+  receive({ type: 'hello' });
+  await tick();
+  receive({ type: 'call', call: 1, name: 'createIntent', data: {} });
+  await flush();
+  assert.equal(sent.at(-1).message.error, PREVIEW_REFUSAL);
+});
+
 test('mount reports missing containers and components, and retries failed app loads', async (t) => {
   let status = 503;
   const urls = [];
