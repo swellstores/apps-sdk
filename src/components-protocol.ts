@@ -38,6 +38,8 @@ export interface WireProps {
   theme: 'light' | 'dark';
   // Optional: a host before the UI kit sends none
   ui?: { config?: object };
+  // Optional: a host without placement settings, or before them, sends none
+  config?: { settings: Record<string, unknown> };
 }
 
 /** The properties of the host's text that a frame's body takes, as an element in the host's page would inherit them. */

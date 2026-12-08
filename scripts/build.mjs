@@ -13,6 +13,7 @@ for (const name of await readdir('dist')) {
   if (name.endsWith('.d.ts')) {
     const source = (await readFile(`dist/${name}`, 'utf8')).replace('__SDK_VERSION__', version);
     await writeFile(`dist/${name}`, source);
-    await writeFile(`dist/${name.replace('.d.ts', '.d.cts')}`, source.replaceAll('.js\'', '.cjs\''));
+    // Only the SDK's own files have .cjs twins; package specifiers such as @swell/app-types stay as they are
+    await writeFile(`dist/${name.replace('.d.ts', '.d.cts')}`, source.replace(/('\.\.?\/[^']*)\.js'/g, '$1.cjs\''));
   }
 }

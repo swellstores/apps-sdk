@@ -53,7 +53,7 @@ const RETRY_MS = 10_000;
 const MAX_RETRY_MS = 5 * 60_000;
 const MAX_TIMEOUT = 2 ** 31 - 1;
 const START_MS = 10_000;
-const INPUT_KEYS = ['value', 'context', 'params', 'readonly', 'locale', 'theme', 'ui'] as const;
+const INPUT_KEYS = ['value', 'context', 'params', 'readonly', 'locale', 'theme', 'ui', 'config'] as const;
 
 export const toError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 
@@ -156,6 +156,7 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
     settings: options.settings ?? {}, locale: options.locale ?? 'en', readonly: options.readonly ?? false,
     theme: toTheme(options.theme),
     ...(options.ui !== undefined && { ui: options.ui }),
+    ...(options.config !== undefined && { config: options.config }),
   };
   // The frame shows the theme from its start, before the host's init reaches it
   url.searchParams.set('theme', props.theme);

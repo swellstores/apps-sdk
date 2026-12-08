@@ -79,7 +79,7 @@ new SwellError('no');
 // @ts-expect-error Function execution is not part of the public SDK.
 import type { SwellRequest } from '@swell/apps-sdk/functions';
 import { createComponents, startComponentFrame } from '@swell/apps-sdk/components';
-import type { ComponentConfig, ComponentHandle, ComponentProps, ComponentToken, PaymentContext, PaymentSubmitResult, PlaceComponent, TargetHandle } from '@swell/apps-sdk/components';
+import type { ComponentConfig, ComponentHandle, ComponentPayment, ComponentProps, ComponentToken, PaymentContext, PaymentRedirectData, PaymentSubmitData, PaymentComponentProps, PaymentSubmitResult, PlaceComponent, TargetHandle } from '@swell/apps-sdk/components';
 const components = createComponents({ storeId: 's', publicKey: 'pk', getToken: async (app: string): Promise<ComponentToken> => ({ token: app, expires: 0 }) });
 function mountComponent(element: HTMLElement) {
   const handle: ComponentHandle<string> = components.mount<string>(element, { app: 'app', component: 'ColorPicker', value: '#fff', context: { id: '1' } });
@@ -107,6 +107,25 @@ const componentConfig: ComponentConfig = { description: 'Color' };
 const paymentConfig: ComponentConfig = { extension: { id: 'card' }, targets: [{ id: 'checkout.payment.methods' }] };
 // Any place id type-checks: the platform owns the list
 const laterConfig: ComponentConfig = { targets: [{ id: 'some.future.place' }] };
+// A component declares the fields of its placement settings and reads their values, typed by its third parameter
+const bannerConfig: ComponentConfig = {
+  targets: [{ id: 'checkout.*' }],
+  settings: [
+    { id: 'text', type: 'text', label: 'Banner text', placeholder: 'Free shipping' },
+    { id: 'bold', type: 'boolean', label: 'Bold text' },
+    { id: 'limit', type: 'number', label: 'Limit', description: 'How many to show' },
+  ],
+};
+// @ts-expect-error a placement setting is a text, boolean or number field
+const selectConfig: ComponentConfig = { settings: [{ id: 'tone', type: 'select' }] };
+function Banner({ config }: ComponentProps<never, CheckoutContext, { text?: string }>) {
+  const text: string | undefined = config.settings.text;
+  // @ts-expect-error the settings are the merchant's, read-only in the component
+  config.settings.text = '';
+  return text;
+}
+function untypedBanner({ config }: ComponentProps) { return config.settings.anything; }
+function configureBanner(handle: ComponentHandle<never>) { handle.update({ config: { settings: { text: 'Free shipping' } } }); }
 function mountPlace(element: HTMLElement, method: { id: string; extension_app_id: string }) {
   const select = (c: PlaceComponent): boolean => c.app === method.extension_app_id && c.extension?.id === method.id && c.targets.some(({ id }) => id === 'checkout.payment.methods');
   const place: TargetHandle = components.mount(element, { target: 'checkout.payment.methods', select, context: { cart: {} } });
@@ -122,8 +141,39 @@ function mountPlace(element: HTMLElement, method: { id: string; extension_app_id
   place.update({ value: 1 });
   return results;
 }
-function Pay({ call, on, context }: ComponentProps<never, PaymentContext>) {
-  on('submit', async (): Promise<PaymentSubmitResult> => ({ billing: { intent: await call<{ id: string }>('createIntent', { amount: context.cart.capture_total }) } }));
+function Pay({ payment, on, context }: PaymentComponentProps<never, { note?: string }>) {
+  const place: string = context.target;
+  const note: string | undefined = context.cart.note;
+  on('submit', async (data): Promise<PaymentSubmitResult> => ({ billing: { ...(data as PaymentSubmitData).billing, intent: await payment.createIntent<{ id: string }>({ amount: context.cart.capture_total }) } }));
+  on('redirect', (data): PaymentSubmitResult => ({ billing: { intent: (data as PaymentRedirectData).params.payment_intent } }));
+  const read: Promise<unknown> = payment.getIntent({ id: 'pi_1' });
+}
+const paymentProps: ComponentProps<unknown, PaymentContext> = {} as PaymentComponentProps;
+const typedPayment: ComponentPayment = ({} as PaymentComponentProps).payment;
+// @ts-expect-error only a payment extension's component gets payment
+({} as ComponentProps).payment;
+// Apps built before payment still call the actions by name
+function LegacyPay({ call }: ComponentProps<never, PaymentContext>) { return call<{ id: string }>('createIntent', { amount: 1 }); }
+import type { CheckoutContext } from '@swell/apps-sdk/components';
+// @ts-expect-error the address shape stays in @swell/app-types
+import type { CheckoutAddress } from '@swell/apps-sdk/components';
+// A checkout component reads where it stands and the public cart, and keeps the app's own cart fields in value
+function GiftNote({ value, setValue, context }: ComponentProps<{ note?: string }, CheckoutContext>) {
+  setValue({ note: value?.note ?? '' });
+  // @ts-expect-error setValue is typed by the app's own fields
+  setValue({ note: 1 });
+  const compact: boolean = context.target.startsWith('checkout.summary.');
+  const step: 'contact' | 'delivery' | 'payment' | 'confirmation' = context.step;
+  const total: number | undefined = context.cart.grand_total;
+  const service: string | undefined = context.cart.shipping?.service_name;
+  const item: string | undefined = context.item?.product?.name;
+  const order: string | undefined = context.order?.number;
+  // @ts-expect-error the cart carries no store settings
+  context.cart.settings;
+  // @ts-expect-error nor the identifiers that address the cart in the checkout API
+  context.cart.checkout_id;
+  // @ts-expect-error the context is read-only
+  context.cart.grand_total = 0;
 }
 startComponentFrame({ bundleUrl: 'https://cdn.test/component.js' });
 import type { MountOptions } from '@swell/apps-sdk/components';

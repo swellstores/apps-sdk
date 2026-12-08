@@ -1,5 +1,6 @@
 import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { resolve, join } from 'node:path';
 import assert from 'node:assert/strict';
 const root = process.cwd();
@@ -17,11 +18,21 @@ const shell = await readFile('dist/component-frame.html', 'utf8');
 assert.match(shell, /import \{ startComponentFrame \} from "\/\.swell\/sdk\/components\.js";\s*startComponentFrame\(\);/);
 assert.ok(!packed.files.some(({ path }) => path.startsWith('test/') || path.startsWith('experiments/')), 'Experimental code leaked into packed files');
 const fixture = await mkdtemp(join(output, 'consumer-'));
+// A dependency linked with file: until it is published installs from its packed form, as it will from the registry
+const overrides = {};
+for (const [name, spec] of Object.entries(pkg.dependencies ?? {})) {
+  if (!spec.startsWith('file:')) continue;
+  const local = JSON.parse(execFileSync('npm', ['pack', resolve(spec.slice(5)), '--ignore-scripts', '--json', '--pack-destination', output], { encoding: 'utf8' }))[0];
+  overrides[name] = `file:${join(output, local.filename)}`;
+}
 await writeFile(join(fixture, 'package.json'), JSON.stringify({ private: true, type: 'module', dependencies: {
   '@swell/apps-sdk': `file:${join(output, packed.filename)}`,
   'swell-js': pkg.devDependencies['swell-js'],
-} }));
+}, overrides }));
 execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], { cwd: fixture, stdio: 'inherit' });
+// The fixture sits inside the repo: its types must come from the SDK's own dependency, not the repo's node_modules
+const appTypes = createRequire(join(fixture, 'node_modules/@swell/apps-sdk/dist/components.js')).resolve('@swell/app-types/package.json');
+assert.ok(appTypes.startsWith(join(fixture, 'node_modules')), `@swell/app-types resolved outside the consumer: ${appTypes}`);
 const source = await readFile('test/fixtures/consumer.ts', 'utf8');
 for (const ext of ['mts', 'cts', 'ts']) await writeFile(join(fixture, `consumer.${ext}`), source);
 for (const [mode, file] of [['NodeNext', 'consumer.mts'], ['NodeNext', 'consumer.cts'], ['Bundler', 'consumer.ts']]) {

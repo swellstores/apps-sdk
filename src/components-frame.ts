@@ -33,6 +33,9 @@ function isModule(value: unknown): value is ComponentModule {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+// One object for every render, so a component that depends on it sees no change
+const NO_CONFIG = Object.freeze({ settings: Object.freeze({}) });
+
 // How long the root waits for the frame's size to change before it moves anyway: a frame as large in the page as
 // over the viewport never changes size
 const SETTLE_MS = 1000;
@@ -180,7 +183,16 @@ export function startComponentFrame(options: FrameOptions = {}): void {
       });
     },
   };
-  const componentProps = () => ({ ...(props as WireProps), ...callbacks }) as ComponentProps;
+  // Host actions as methods, created once like the callbacks; a namespace is in the props when the host offers all
+  // its actions
+  const payment = {
+    createIntent: <T>(data?: unknown) => callbacks.call<T>('createIntent', data),
+    getIntent: <T>(data?: unknown) => callbacks.call<T>('getIntent', data),
+  };
+  const offers = (namespace: object) => Object.keys(namespace).every(name => actions.includes(name));
+  const componentProps = () => ({
+    ...(props as WireProps), config: props?.config ?? NO_CONFIG, ...callbacks, ...(offers(payment) ? { payment } : {}),
+  }) as ComponentProps;
 
   // A host before themes sends none: its pages are light
   const applyTheme = () => {

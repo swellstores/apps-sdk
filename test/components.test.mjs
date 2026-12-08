@@ -1007,6 +1007,51 @@ test('host sends its theme and gives the frame element the same color scheme', a
   assert.deepEqual(sent.at(-1).message.props, { theme: 'light' });
 });
 
+test('host sends the placement config on init and on update, and none when it has none', async (t) => {
+  const { handle, sent, receive } = embed(t, { config: { settings: { text: 'Free shipping' } } });
+  receive({ type: 'hello' });
+  await tick();
+  assert.deepEqual(sent[0].message.props.config, { settings: { text: 'Free shipping' } });
+
+  handle.update({ config: { settings: { text: 'Free returns' } } });
+  assert.equal(sent.at(-1).message.type, 'update');
+  assert.deepEqual(sent.at(-1).message.props, { config: { settings: { text: 'Free returns' } } });
+
+  const plain = embed(t);
+  plain.receive({ type: 'hello' });
+  await tick();
+  assert.equal('config' in plain.sent[0].message.props, false);
+});
+
+test('frame gives the component the placement config, empty settings from a host that sends none, and re-renders on update', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.deepEqual(calls[0][1].config, { settings: {} });
+
+  send({ type: 'update', props: { config: { settings: { text: 'Free shipping' } } } });
+  await tick();
+  assert.deepEqual(calls.map(([name]) => name), ['mount', 'update']);
+  assert.deepEqual(calls.at(-1)[1].config, { settings: { text: 'Free shipping' } });
+  assert.equal(calls.at(-1)[1].value, 'red');
+
+  const configured = startFrame(t);
+  configured.send({ type: 'init', props: { ...HOST_PROPS, config: { settings: { icon: true } } }, token: null });
+  await tick();
+  assert.deepEqual(configured.calls[0][1].config, { settings: { icon: true } });
+});
+
+test('a component mounted by name gets the config updates made while its app loads', async (t) => {
+  const { win, handle, release } = gatedApp(t);
+  handle.update({ config: { settings: { text: 'Free returns' } } });
+  release();
+  await flush();
+  const { sent, receive } = attachFrame(win);
+  receive({ type: 'hello' });
+  await tick();
+  assert.deepEqual(sent[0].message.props.config, { settings: { text: 'Free returns' } });
+});
+
 test("host keeps the frame element's color scheme for a frame runtime that applies no theme", async (t) => {
   const { iframe, handle, sent, receive } = embed(t, { theme: 'dark' });
   receive({ type: 'hello' });
@@ -1276,6 +1321,42 @@ test('call keeps its identity across renders', async (t) => {
   send({ type: 'update', props: { value: 'blue' } });
   await tick();
   assert.equal(calls[0][1].call, calls[1][1].call);
+});
+
+test('payment sends the host payment actions and settles with their replies', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent'] });
+  await tick();
+  const { payment } = calls[0][1];
+  const created = payment.createIntent({ amount: 100 });
+  const read = payment.getIntent({ id: 'pi_1' });
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [['createIntent', { amount: 100 }], ['getIntent', { id: 'pi_1' }]]);
+  send({ type: 'reply', call: sentCalls[0].call, result: { id: 'pi_1' } });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'Invalid signature' });
+  assert.deepEqual(await created, { id: 'pi_1' });
+  await assert.rejects(read, /Invalid signature/);
+});
+
+test('payment is missing unless the host offers both payment actions', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.equal('payment' in calls[0][1], false);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent'] });
+  await tick();
+  assert.equal('payment' in calls.at(-1)[1], false);
+});
+
+test('payment keeps its identity across renders', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent'] });
+  await tick();
+  send({ type: 'update', props: { value: 'blue' } });
+  await tick();
+  assert.equal(typeof calls[0][1].payment.createIntent, 'function');
+  assert.equal(calls[0][1].payment, calls[1][1].payment);
 });
 
 test('fetch adds the component token only to requests to the frame origin', async (t) => {

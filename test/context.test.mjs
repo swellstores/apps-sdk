@@ -263,6 +263,18 @@ test('storefront claims (host, account, mode) are exposed when present and valid
   }
 });
 
+test('checkout claims (cart, account) are exposed when present and validated', async () => {
+  const { resolve } = fixture();
+  const ctx = await resolve({ surface: 'checkout', cart_id: 'cart1', account_id: 'acc1' });
+  assert.deepEqual([ctx.cartId, ctx.accountId], ['cart1', 'acc1']);
+  const guest = await resolve({ surface: 'checkout', cart_id: 'cart1', account_id: null });
+  assert.deepEqual([guest.cartId, guest.accountId], ['cart1', undefined]);
+  assert.equal((await resolve()).cartId, undefined);
+  for (const bad of [{ cart_id: '' }, { cart_id: 3 }, { account_id: '' }]) {
+    await assert.rejects(resolve({ surface: 'checkout', cart_id: 'cart1', ...bad }), invalid, JSON.stringify(bad));
+  }
+});
+
 test('storefront client_ip is exposed as clientIp when it is an address, and refused otherwise', async () => {
   const { resolve } = fixture();
   const base = { surface: 'storefront', storefront_id: 'sf1' };
