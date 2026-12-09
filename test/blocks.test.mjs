@@ -150,6 +150,34 @@ test('readAppBlocks keeps record pickers: a list picker\'s max (10 when unset), 
   ]);
 });
 
+test('readAppBlocks keeps page props: from the app or the store (store when unset), no default', () => {
+  const read = (props) => readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', props }] }, { at: 'x' });
+  const r = read([
+    { id: 'invoices_page', type: 'page', label: 'Open invoices page', description: 'Leave empty for the app\'s own page.', from: 'app' },
+    { id: 'link', type: 'page', label: 'Link', from: 'store' },
+    { id: 'more', type: 'page', label: 'More' },
+  ]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.app.blocks[0].props, [
+    { id: 'invoices_page', type: 'page', label: 'Open invoices page', description: 'Leave empty for the app\'s own page.', from: 'app' },
+    { id: 'link', type: 'page', label: 'Link', from: 'store' },
+    { id: 'more', type: 'page', label: 'More', from: 'store' },
+  ]);
+  const problem = (prop) => {
+    const r = read([{ id: 'p', type: 'page', label: 'P', ...prop }]);
+    assert.equal(r.ok, false);
+    return r.problem.replace('x (demo).blocks[0] (b).props[0] ', '');
+  };
+  assert.equal(problem({ from: 'theme' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ type: 'text', from: 'app' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ type: 'products', from: 'store' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ default: '/wholesale/invoices' }), '(p).default isn\'t allowed on a page prop');
+  assert.equal(problem({ collection: 'invoices' }), '(p).collection is a record or records prop\'s');
+  assert.equal(problem({ max: 1 }), '(p).min and max are numbers (min at most max) of a number prop');
+  assert.equal(problem({ options: [{ value: '/', label: 'Home' }] }), '(p).options are a select prop\'s');
+  assert.equal(problem({ type: 'color' }), '(p).type must be text, textarea, url, number, boolean, select, page, product, products, category, categories, record or records');
+});
+
 test('readAppBlocks keeps a block\'s position, and leaves out one that breaks its rules but keeps the block', () => {
   const read = (block) => {
     const problems = [];
