@@ -26,7 +26,7 @@ export interface NamedMountOptions<TValue = unknown, TContext = Record<string, u
   component: string;
   /** Accessible title of the frame. Defaults to the component name. */
   title?: string;
-  /** Host actions the component can call. Built-in actions of payment components win over the same names. */
+  /** Host actions the component reaches with the deprecated `call`. Built-in actions of payment components win over the same names. */
   actions?: HostActions;
   /** The component renders in an editor's preview: its payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
   preview?: boolean;
@@ -54,7 +54,7 @@ export interface TargetMountOptions<TContext = Record<string, unknown>> extends 
   select?: (component: PlaceComponent) => boolean;
   /** Accessible title of the frames. Defaults to each component's name. */
   title?: string;
-  /** Host actions the components can call. Built-in actions of payment components win over the same names. */
+  /** Host actions the components reach with the deprecated `call`. Built-in actions of payment components win over the same names. */
   actions?: HostActions;
   /** The components render in an editor's preview: their payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
   preview?: boolean;

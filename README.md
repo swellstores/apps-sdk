@@ -212,7 +212,7 @@ export default function ColorPicker({ value, setValue, readonly }: ComponentProp
 | `ui` | The host's UI kit settings (`{ config }`), for a component that uses the kit (see [Using the host's UI kit](#using-the-hosts-ui-kit)) |
 | `setValidity(error)` | Report a validation error, or `null` when valid |
 | `fetch` | Like `fetch`, but requests to the app's own origin (app functions, `/app-api`) carry a platform token when the host provides one, so they receive a verified `Swell-Context` with `surface` |
-| `call(name, data)` | Deprecated: the host offers only `createIntent` and `getIntent` through it; a payment component uses `payment` (see [Payment components](#payment-components)). Calls a host action and resolves with its result |
+| `call(name, data)` | Deprecated. Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount` (see [Rendering components](#rendering-components)), or a payment component's `createIntent` and `getIntent`. Swell's checkout and dashboard pass no `actions`, so there `call` reaches only the payment actions, which a payment component uses through `payment` (see [Payment components](#payment-components)) |
 | `on(event, handler)` | Handle a host event. Returns a function that removes the handler. Every handler of the event runs, in the order registered, each after the previous one settles; the first error thrown answers the host's `emit`, otherwise the last result other than `undefined` does. A handler registered again, as an effect does on a re-render, moves to the end, so keep steps that depend on each other in one handler. One removed while the event runs is skipped, and one registered meanwhile runs from the next event |
 
 ### Using the host's UI kit
@@ -336,7 +336,7 @@ badge.unmount();
 
 Pass `ui: { config }` to `mount` with the config your page gives Swell UI (a plain, structured-cloneable object), and update it when it changes. Components that use the kit apply it in their frames; others ignore it.
 
-Pass `actions` to `mount` to offer host actions that components reach with `call(name, data)`. Payment components also get built-in `createIntent` and `getIntent`, as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
+Pass `actions` to `mount` to offer host actions, which components reach only with the deprecated `call(name, data)`; Swell's checkout and dashboard pass none. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
 
 Props and event data must be structured-cloneable. Props that cannot be cloned fire `error`, and at mount they also reject `ready`; event data that cannot be cloned rejects that `emit` call.
 

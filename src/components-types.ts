@@ -40,9 +40,11 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
    */
   on(event: string, handler: (data: unknown) => unknown): () => void;
   /**
-   * Calls an action the host offers and resolves with its result. Rejects with the host's error, or with
+   * Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount`, or
+   * a payment component's `createIntent` and `getIntent`. Rejects with the host's error, or with
    * `Unknown host action "<name>"`.
-   * @deprecated The host offers only `createIntent` and `getIntent` through it; use `payment` of `PaymentComponentProps`.
+   * @deprecated Swell's checkout and dashboard pass no `actions`, so there it reaches only a payment component's
+   * `createIntent` and `getIntent`; use `payment` of `PaymentComponentProps`.
    */
   call<T = unknown>(name: string, data?: unknown): Promise<T>;
 }
