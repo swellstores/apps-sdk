@@ -42,6 +42,19 @@ export interface BlockPosition {
   section?: string;
 }
 
+/**
+ * What a host's editor renders a block from, never a shopper's data: exactly one of `source` (one of the same app's
+ * `storefront.data` ids, meaning that source's declared sample) and `data`, and for the canvas's stand-in when no frame
+ * runs, `image` (on Swell's CDN; a `frontend://` file is accepted and left out, as push doesn't upload it yet) and
+ * `height` (px).
+ */
+export interface BlockSample {
+  source?: string;
+  data?: unknown;
+  image?: string;
+  height?: number;
+}
+
 /** A block an app declares. `component` is set for a block whose render is "component". */
 export interface Block {
   id: string;
@@ -53,6 +66,7 @@ export interface Block {
   position?: BlockPosition;
   props?: BlockProp[];
   component?: string;
+  sample?: BlockSample;
 }
 
 /** One app's blocks, as a host uses them. */
@@ -99,6 +113,11 @@ export const BLOCK_LIMITS = Object.freeze({
   picked: 50,
   /** Characters of the script URL. */
   url: 500,
+  /** Bytes of a block's sample `data` as JSON. */
+  sampleData: 8 * 1024,
+  /** Pixels of a block's sample `height`, at least and at most. */
+  sampleHeightMin: 40,
+  sampleHeightMax: 1200,
 });
 
 const APP_ID_RE = /^[a-z0-9_-]{1,40}$/;
@@ -109,7 +128,12 @@ const ORIGIN_RE = /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
 const INTEGRITY_RE = /^(?:sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{86}==)$/;
 const ENTRY_KEYS = new Set(['version', 'app', 'name', 'script', 'integrity', 'connect', 'img', 'blocks']);
 const DECLARED_KEYS = new Set(['version', 'script', 'integrity', 'connect', 'img', 'blocks']);
-const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'position', 'props']);
+const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'component', 'pages', 'placements', 'position', 'props', 'sample']);
+const SAMPLE_KEYS = new Set(['source', 'data', 'image', 'height']);
+const SAMPLE_SOURCE_RE = /^[a-z0-9_]{1,40}$/;
+// The image hosts load (Swell's CDN), and the declaration's own file before push uploads it
+const SAMPLE_IMAGE_RE = /^https:\/\/cdn\.swell\.store\/[A-Za-z0-9._~/%-]{1,400}$/;
+const SAMPLE_FILE_RE = /^frontend:\/\/[A-Za-z0-9._~/-]{1,200}\.(?:png|webp|jpe?g)$/i;
 const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
 const SECTION_TYPE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -231,10 +255,40 @@ function positionOf(p: unknown, block: Pick<Block, 'pages' | 'placements'>): Blo
   };
 }
 
+const jsonBytes = (v: unknown): number => {
+  try {
+    const s = JSON.stringify(v);
+    return s === undefined ? Infinity : new TextEncoder().encode(s).length;
+  } catch {
+    return Infinity;
+  }
+};
+
+function sampleOf(v: unknown): BlockSample | string {
+  if (!isObj(v) || Object.keys(v).some((k) => !SAMPLE_KEYS.has(k))) return 'must be {source | data, image?, height?}';
+  const source = Object.hasOwn(v, 'source');
+  if (source === Object.hasOwn(v, 'data')) return 'must have exactly one of source and data';
+  if (source && (typeof v.source !== 'string' || !SAMPLE_SOURCE_RE.test(v.source))) return 'source must name one of the app\'s storefront.data sources';
+  if (!source && jsonBytes(v.data) > BLOCK_LIMITS.sampleData) return `data must be JSON of at most ${BLOCK_LIMITS.sampleData} bytes`;
+  if (v.image !== undefined && (typeof v.image !== 'string' || !(SAMPLE_IMAGE_RE.test(v.image) || SAMPLE_FILE_RE.test(v.image)))) {
+    return 'image must be a frontend:// PNG, WebP or JPEG file, or its address on Swell\'s CDN';
+  }
+  const min = BLOCK_LIMITS.sampleHeightMin;
+  const max = BLOCK_LIMITS.sampleHeightMax;
+  if (v.height !== undefined && !(Number.isInteger(v.height) && (v.height as number) >= min && (v.height as number) <= max)) {
+    return `height must be a whole number of pixels from ${min} to ${max}`;
+  }
+  return {
+    ...(source ? { source: v.source as string } : { data: v.data }),
+    ...(typeof v.image === 'string' && SAMPLE_IMAGE_RE.test(v.image) ? { image: v.image } : {}),
+    ...(v.height !== undefined ? { height: v.height as number } : {}),
+  };
+}
+
 function blockOf(b: unknown, onProblem?: (message: string) => void): Block | string {
   const label = isObj(b) ? text(b.label) : null;
   if (!isObj(b) || typeof b.id !== 'string' || !BLOCK_ID_RE.test(b.id) || label === null || Object.keys(b).some((k) => !BLOCK_KEYS.has(k))) {
-    return 'must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?}';
+    return 'must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?, sample?}';
   }
   const description = b.description === undefined ? undefined : text(b.description, BLOCK_LIMITS.description);
   if (description === null) return `(${b.id}).description must be text of 1 to ${BLOCK_LIMITS.description} characters`;
@@ -255,6 +309,9 @@ function blockOf(b: unknown, onProblem?: (message: string) => void): Block | str
   // A position only steers the editor's offer, so one that breaks its rules is left out and the block kept
   const position = b.position === undefined ? undefined : positionOf(b.position, { pages: pages as BlockPage[] | undefined, placements: placements as BlockPlacement[] | undefined });
   if (typeof position === 'string') onProblem?.(`(${b.id}).position ${position}; left out`);
+  // A sample only steers the editor too
+  const sample = b.sample === undefined ? undefined : sampleOf(b.sample);
+  if (typeof sample === 'string') onProblem?.(`(${b.id}).sample ${sample}; left out`);
   if (b.props !== undefined && (!Array.isArray(b.props) || b.props.length > BLOCK_LIMITS.props)) return `(${b.id}).props must be a list of at most ${BLOCK_LIMITS.props}`;
   const props: BlockProp[] = [];
   for (const [i, p] of ((b.props as unknown[] | undefined) ?? []).entries()) {
@@ -267,6 +324,7 @@ function blockOf(b: unknown, onProblem?: (message: string) => void): Block | str
     id: b.id, label, ...(description ? { description } : {}), ...(b.icon ? { icon: b.icon as string } : {}),
     ...(pages !== undefined ? { pages: pages as BlockPage[] } : {}), ...(placements !== undefined ? { placements: placements as BlockPlacement[] } : {}),
     ...(position !== undefined && typeof position !== 'string' ? { position } : {}), ...(b.props !== undefined ? { props } : {}), ...(component ? { component: b.component as string } : {}),
+    ...(sample !== undefined && typeof sample !== 'string' ? { sample } : {}),
   };
 }
 

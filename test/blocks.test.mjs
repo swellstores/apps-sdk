@@ -56,7 +56,7 @@ test('readInstalledBlocks skips uninstalled, inactive and undeclared installatio
   ] }, { origin, onProblem: (m) => problems.push(m) });
   assert.deepEqual(apps, []);
   assert.deepEqual(problems, [
-    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?}; left out',
+    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?, sample?}; left out',
     'the installed app "block_demo"\'s storefront.embeds.script must be a frontend:// link on the app\'s frontend; left out',
     'the installed app "block_demo"\'s storefront.embeds must be {version?, script?, integrity?, connect?, img?, blocks}; left out',
   ]);
@@ -171,6 +171,39 @@ test('readAppBlocks keeps a block\'s position, and leaves out one that breaks it
   const inline = 'section names the section type an inline block goes inside, and is required when it is inline only';
   dropped({ page: 'home', section: 'hero' }, inline);
   dropped({ page: 'home' }, inline, { placements: ['inline'] });
+});
+
+test('readAppBlocks keeps a block\'s sample, and leaves out one that breaks its rules but keeps the block', () => {
+  const read = (sample) => {
+    const problems = [];
+    const r = readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', sample }] }, { at: 'x', onProblem: (m) => problems.push(m) });
+    assert.equal(r.ok, true);
+    return [r.app.blocks[0].sample, problems];
+  };
+  const CDN = 'https://cdn.swell.store/swell-apps/terms.png';
+  assert.deepEqual(read({ source: 'terms', image: CDN, height: 320 }), [{ source: 'terms', image: CDN, height: 320 }, []]);
+  assert.deepEqual(read({ data: { terms: 'Net 30' }, height: 40 }), [{ data: { terms: 'Net 30' }, height: 40 }, []]);
+  assert.deepEqual(read({ data: null }), [{ data: null }, []]);
+  // a frontend:// image is the declaration's file before push uploads it: accepted, not shown
+  assert.deepEqual(read({ source: 'terms', image: 'frontend://previews/terms.webp', height: 1200 }), [{ source: 'terms', height: 1200 }, []]);
+  const dropped = (sample, why) => assert.deepEqual(read(sample), [undefined, [`x (demo).blocks[0] (b).sample ${why}; left out`]], JSON.stringify(sample));
+  dropped('terms', 'must be {source | data, image?, height?}');
+  dropped({ source: 'terms', alt: 'Terms' }, 'must be {source | data, image?, height?}');
+  dropped({}, 'must have exactly one of source and data');
+  dropped({ source: 'terms', data: {} }, 'must have exactly one of source and data');
+  dropped({ source: 'Terms' }, 'source must name one of the app\'s storefront.data sources');
+  dropped({ data: { x: 'y'.repeat(BLOCK_LIMITS.sampleData) } }, `data must be JSON of at most ${BLOCK_LIMITS.sampleData} bytes`);
+  const image = 'image must be a frontend:// PNG, WebP or JPEG file, or its address on Swell\'s CDN';
+  dropped({ data: {}, image: 'https://example.com/terms.png' }, image);
+  dropped({ data: {}, image: 'frontend://previews/terms.gif' }, image);
+  for (const height of [39, 1201, 320.5, '320']) dropped({ data: {}, height }, 'height must be a whole number of pixels from 40 to 1200');
+});
+
+test('readInstalledBlocks keeps a block\'s sample', () => {
+  const sample = { source: 'banner', image: 'https://cdn.swell.store/swell-apps/banner.png' };
+  const [app] = readInstalledBlocks({ results: [installation({ ...DEMO, blocks: [{ ...DEMO.blocks[0], sample }, DEMO.blocks[1]] })] }, { origin });
+  assert.deepEqual(app.blocks[0].sample, sample);
+  assert.equal(app.blocks[1].sample, undefined);
 });
 
 test('appFrontendOrigin is the installation origin on the store\'s domain, and nothing for another host', () => {
