@@ -19,6 +19,11 @@ export interface ComponentHandle<TValue = unknown> {
   on(event: 'change', handler: (value: TValue) => void): () => void;
   on(event: 'validity', handler: (error: string | null) => void): () => void;
   on(event: 'error', handler: (error: Error) => void): () => void;
+  /**
+   * A `props.fetch` request other than GET and HEAD settled, success or failure: the app's backend may have changed
+   * the host's data, so a host reads it again. Requests that settle close together fire it once.
+   */
+  on(event: 'fetched', handler: () => void): () => void;
   /** Re-renders the component with new data. */
   update(input: ComponentInput<TValue>): void;
   /**
@@ -41,12 +46,17 @@ export interface EmbedOptions<TValue = unknown, TContext = Record<string, unknow
   settings?: Record<string, unknown>;
   title?: string;
   getToken?: () => Promise<ComponentToken>;
-  /** Actions the component can call with `props.call`. Results must be structured-cloneable. */
+  /**
+   * Actions the component calls. `cart.<method>` reaches it as that method of `props.cart` once the host offers every
+   * method of the namespace, and gets the method's arguments as a list; `createIntent` and `getIntent` reach it as
+   * `props.payment` once the host offers both. A name without a namespace is reached with `props.call` too. Results
+   * must be structured-cloneable.
+   */
   actions?: Record<string, (data: unknown) => unknown>;
 }
 
 type Listener = (value: never) => void;
-type HandleEvent = 'change' | 'validity' | 'error';
+type HandleEvent = 'change' | 'validity' | 'error' | 'fetched';
 const REFRESH_SECONDS = 60;
 const MIN_REFRESH_MS = 5_000;
 const RETRY_MS = 10_000;
@@ -71,7 +81,7 @@ export function pickInput(input: ComponentInput<unknown, unknown>): Partial<Wire
 
 /** Handle event listeners. Unknown event names subscribe to nothing. */
 export function createListeners() {
-  const sets = new Map<string, Set<Listener>>([['change', new Set()], ['validity', new Set()], ['error', new Set()]]);
+  const sets = new Map<string, Set<Listener>>([['change', new Set()], ['validity', new Set()], ['error', new Set()], ['fetched', new Set()]]);
   return {
     on(event: string, handler: Listener) {
       const set = sets.get(event);
@@ -316,6 +326,9 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
         return;
       case 'validity':
         notify('validity', typeof message.error === 'string' ? message.error : null);
+        return;
+      case 'fetched':
+        notify('fetched', undefined);
         return;
       case 'resize':
         if (Number.isFinite(message.height)) placed.setHeight(Math.max(0, Math.ceil(message.height)));

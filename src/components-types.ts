@@ -1,4 +1,4 @@
-import type { SwellPaymentContext } from '@swell/app-types/index.js';
+import type { SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentContext } from '@swell/app-types/index.js';
 
 /** Props every app component receives. Places differ only in what they put into them. */
 export interface ComponentProps<TValue = unknown, TContext = Record<string, unknown>, TSettings = Record<string, unknown>> {
@@ -40,14 +40,18 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
    */
   on(event: string, handler: (data: unknown) => unknown): () => void;
   /**
-   * Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount`, or
-   * a payment component's `createIntent` and `getIntent`. Rejects with the host's error, or with
-   * `Unknown host action "<name>"`.
-   * @deprecated Swell's checkout and dashboard pass no `actions`, so there it reaches only a payment component's
-   * `createIntent` and `getIntent`; use `payment` of `PaymentComponentProps`.
+   * Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount`
+   * whose name has no namespace, or a payment component's `createIntent` and `getIntent`. Rejects with the host's
+   * error, or with `Unknown host action "<name>"`.
+   * @deprecated In Swell's checkout and dashboard it reaches only a payment component's `createIntent` and
+   * `getIntent`; use `payment` of `PaymentComponentProps`.
    */
   call<T = unknown>(name: string, data?: unknown): Promise<T>;
 }
+
+/** Props of a component the merchant placed in the checkout. */
+export interface CheckoutComponentProps<TValue = unknown, TSettings = Record<string, unknown>>
+  extends ComponentProps<TValue, SwellCheckoutContext, TSettings>, SwellCheckoutComponentProps {}
 
 /** Props of a payment extension's component, in its payment method. */
 export interface PaymentComponentProps<TValue = unknown, TCart extends object = Record<string, unknown>, TSettings = Record<string, unknown>>

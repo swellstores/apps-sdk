@@ -26,7 +26,11 @@ export interface NamedMountOptions<TValue = unknown, TContext = Record<string, u
   component: string;
   /** Accessible title of the frame. Defaults to the component name. */
   title?: string;
-  /** Host actions the component reaches with the deprecated `call`. Built-in actions of payment components win over the same names. */
+  /**
+   * Host actions: `cart.<method>` reaches the component as that method of `props.cart` once every method is offered,
+   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
+   * same names.
+   */
   actions?: HostActions;
   /** The component renders in an editor's preview: its payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
   preview?: boolean;
@@ -54,7 +58,11 @@ export interface TargetMountOptions<TContext = Record<string, unknown>> extends 
   select?: (component: PlaceComponent) => boolean;
   /** Accessible title of the frames. Defaults to each component's name. */
   title?: string;
-  /** Host actions the components reach with the deprecated `call`. Built-in actions of payment components win over the same names. */
+  /**
+   * Host actions: `cart.<method>` reaches the components as that method of `props.cart` once every method is offered,
+   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
+   * same names.
+   */
   actions?: HostActions;
   /** The components render in an editor's preview: their payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
   preview?: boolean;
@@ -69,6 +77,8 @@ export interface TargetHandle {
   readonly components: readonly { app: string; name: string }[];
   on(event: 'validity', handler: (error: string | null) => void): () => void;
   on(event: 'error', handler: (error: Error) => void): () => void;
+  /** A component's `props.fetch` request other than GET and HEAD settled, as `ComponentHandle` fires it. */
+  on(event: 'fetched', handler: () => void): () => void;
   update(input: ComponentInput<never>): void;
   /** Sends an event to every component of the place; resolves with their results in order. */
   emit<T = unknown>(event: string, data?: unknown): Promise<T[]>;
@@ -186,6 +196,7 @@ export function createComponents(options: ComponentsOptions): Components {
       inner.on('change', value => notify('change', value));
       inner.on('validity', error => notify('validity', error));
       inner.on('error', error => notify('error', error));
+      inner.on('fetched', () => notify('fetched', undefined));
       markEmbedded();
       inner.ready.then(markReady, failReady);
     }).catch((error) => {
@@ -244,6 +255,7 @@ export function createComponents(options: ComponentsOptions): Components {
           const handle = embed<never, TContext>(slot, meta, meta.app ?? '', input, title ?? meta.name, actions, preview);
           handle.on('validity', error => notify('validity', error));
           handle.on('error', error => notify('error', error));
+          handle.on('fetched', () => notify('fetched', undefined));
           handles.push(handle);
         }
       } catch (error) {

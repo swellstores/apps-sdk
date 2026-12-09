@@ -1,3 +1,4 @@
+import type { SwellCheckoutCartMethods } from '@swell/app-types/index.js';
 import type { ComponentModule, ComponentProps, ComponentTheme } from './components-types.js';
 import { firstTabbable } from './components-focus.js';
 import { HOST_TEXT, TOKEN_HEADER, unwrap, wrap } from './components-protocol.js';
@@ -41,6 +42,13 @@ const NO_CONFIG = Object.freeze({ settings: Object.freeze({}) });
 const SETTLE_MS = 1000;
 // Farther than any edge of the root
 const FAR = 1e6;
+// How long after a request that can write settles the frame waits for another before it tells the host, so requests
+// that settle close together lead to one read of the host's data
+const FETCHED_MS = 100;
+// The methods of `props.cart`, which the host offers as the actions `cart.<method>`
+const CART_METHODS: readonly (keyof SwellCheckoutCartMethods)[] = [
+  'addItem', 'updateItem', 'removeItem', 'setItems', 'applyCoupon', 'removeCoupon', 'applyGiftcard', 'removeGiftcard',
+];
 
 /** The UI kit module defines this global. */
 interface SwellUI {
@@ -147,12 +155,35 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   const fail = (error: unknown) => post({ type: 'error', message: errorMessage(error) });
 
   // The token only goes to the app origin (functions, /app-api), never to third parties.
-  const fetchWithToken: typeof fetch = (input, init) => {
+  const withToken: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), win.location.href);
     if (!token || url.origin !== win.location.origin) return win.fetch(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     headers.set(TOKEN_HEADER, token);
     return win.fetch(input, { ...init, headers });
+  };
+  // A request other than GET and HEAD may change the host's data through the app's backend: once it settles, success
+  // or failure, and no other settles for FETCHED_MS, the host hears of it
+  let fetched = 0;
+  const settled = () => {
+    win.clearTimeout(fetched);
+    fetched = win.setTimeout(() => post({ type: 'fetched' }), FETCHED_MS);
+  };
+  const fetchWithToken: typeof fetch = (input, init) => {
+    const response = withToken(input, init);
+    if (!/^(GET|HEAD)$/i.test(init?.method ?? (input instanceof Request ? input.method : 'GET'))) response.then(settled, settled);
+    return response;
+  };
+
+  const unknownAction = (name: string) => Promise.reject(new Error(`Unknown host action "${name}"`));
+  // Sends an action the host offers and settles with its reply
+  const request = <T>(name: string, data?: unknown): Promise<T> => {
+    if (!actions.includes(name)) return unknownAction(name);
+    const call = ++calls;
+    return new Promise<T>((resolve, reject) => {
+      replies.set(call, { resolve: resolve as (value: unknown) => void, reject });
+      post({ type: 'call', call, name, data });
+    });
   };
 
   // Created once, so the component gets the same functions on every render
@@ -174,24 +205,23 @@ export function startComponentFrame(options: FrameOptions = {}): void {
         handlers.set(event, (handlers.get(event) ?? []).filter(item => item !== handler));
       };
     },
+    // A namespace's action (`cart.addItem`) is reached as its method only
     call<T = unknown>(name: string, data?: unknown): Promise<T> {
-      if (!actions.includes(name)) return Promise.reject(new Error(`Unknown host action "${name}"`));
-      const call = ++calls;
-      return new Promise<T>((resolve, reject) => {
-        replies.set(call, { resolve: resolve as (value: unknown) => void, reject });
-        post({ type: 'call', call, name, data });
-      });
+      return name.includes('.') ? unknownAction(name) : request<T>(name, data);
     },
   };
   // Host actions as methods, created once like the callbacks; a namespace is in the props when the host offers all
-  // its actions
+  // its actions. A payment method sends its one argument as the action's data; a cart method is the action
+  // `cart.<method>` and sends its arguments as a list, so a method of several reaches the host whole.
   const payment = {
-    createIntent: <T>(data?: unknown) => callbacks.call<T>('createIntent', data),
-    getIntent: <T>(data?: unknown) => callbacks.call<T>('getIntent', data),
+    createIntent: <T>(data?: unknown) => request<T>('createIntent', data),
+    getIntent: <T>(data?: unknown) => request<T>('getIntent', data),
   };
-  const offers = (namespace: object) => Object.keys(namespace).every(name => actions.includes(name));
+  const cart = Object.fromEntries(CART_METHODS.map(name => [name, (...args: unknown[]) => request(`cart.${name}`, args)]));
+  const offers = (namespace: object, prefix = '') => Object.keys(namespace).every(name => actions.includes(prefix + name));
   const componentProps = () => ({
-    ...(props as WireProps), config: props?.config ?? NO_CONFIG, ...callbacks, ...(offers(payment) ? { payment } : {}),
+    ...(props as WireProps), config: props?.config ?? NO_CONFIG, ...callbacks,
+    ...(offers(payment) ? { payment } : {}), ...(offers(cart, 'cart.') ? { cart } : {}),
   }) as ComponentProps;
 
   // A host before themes sends none: its pages are light

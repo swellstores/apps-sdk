@@ -217,7 +217,7 @@ export default function ColorPicker({ value, setValue, readonly }: ComponentProp
 | `ui` | The host's UI kit settings (`{ config }`), for a component that uses the kit (see [Using the host's UI kit](#using-the-hosts-ui-kit)) |
 | `setValidity(error)` | Report a validation error, or `null` when valid |
 | `fetch` | Like `fetch`, but requests to the app's own origin (app functions, `/app-api`) carry a platform token when the host provides one, so they receive a verified `Swell-Context` with `surface` |
-| `call(name, data)` | Deprecated. Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount` (see [Rendering components](#rendering-components)), or a payment component's `createIntent` and `getIntent`. Swell's checkout and dashboard pass no `actions`, so there `call` reaches only the payment actions, which a payment component uses through `payment` (see [Payment components](#payment-components)) |
+| `call(name, data)` | Deprecated. Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount` whose name has no namespace (see [Rendering components](#rendering-components)), or a payment component's `createIntent` and `getIntent`. In Swell's checkout and dashboard `call` reaches only the payment actions, which a payment component uses through `payment` (see [Payment components](#payment-components)) |
 | `on(event, handler)` | Handle a host event. Returns a function that removes the handler. Every handler of the event runs, in the order registered, each after the previous one settles; the first error thrown answers the host's `emit`, otherwise the last result other than `undefined` does. A handler registered again, as an effect does on a re-render, moves to the end, so keep steps that depend on each other in one handler. One removed while the event runs is skipped, and one registered meanwhile runs from the next event |
 
 ### Using the host's UI kit
@@ -283,7 +283,28 @@ A component in a hosted checkout place works with the props every component gets
 - `context` is a `CheckoutContext`; a payment method's component gets a `PaymentContext`. The context types come from `@swell/app-types` and `@swell/apps-sdk/components` re-exports them, with `CheckoutCart`, `CheckoutCartItem`, `CheckoutOrder` and `PaymentMethodInfo`.
 - `value` holds the app's own fields that the place binds. `setValue(fields)` writes the fields it is given; when the host rejects the write, it sends the previous value back and fires `error`.
 - `setValidity(message)` holds the checkout's next step and shows the message; `setValidity(null)` releases it.
-- `props.fetch` adds the component token, which names the cart, to requests to the app's own origin.
+- `props.fetch` adds the component token, which names the cart, to requests to the app's own origin. Once a request other than `GET` and `HEAD` settles, the checkout reads the cart again, once for requests that settle close together, so a change the app's backend made shows in `context.cart`.
+
+A component the merchant placed in the checkout declares its props as `CheckoutComponentProps` and changes the cart through `props.cart`, the swell-js cart methods: `addItem(item)`, `updateItem(id, item)`, `removeItem(id)`, `setItems(items)`, `applyCoupon(code)`, `removeCoupon()`, `applyGiftcard(code)` and `removeGiftcard(id)`, typed as `CheckoutCartMethods` with items as `CheckoutCartItemInput`. The checkout runs each one at a time with its own cart writes, after a payment in progress, and the server applies its rules: it sets the prices and checks stock, limits and coupons. A method resolves with the new `CheckoutCart` once every component has it in `context.cart`, and rejects with the server's message, which the component shows. `cart` is missing on the order page, and a payment method's or delivery option's component gets none.
+
+```tsx
+import { useState } from 'preact/hooks';
+import type { CheckoutComponentProps } from '@swell/apps-sdk/components';
+
+// The protection plan's product
+const PLAN = '<product id>';
+
+export default function ProtectionPlan({ cart, context }: CheckoutComponentProps) {
+  const [error, setError] = useState('');
+  if (!cart || context.cart.items.some(item => item.product_id === PLAN)) return null;
+  return (
+    <>
+      <button onClick={() => cart.addItem({ product_id: PLAN, quantity: 1 }).catch((e: Error) => setError(e.message))}>Add protection</button>
+      {error && <p>{error}</p>}
+    </>
+  );
+}
+```
 
 A component can ask the merchant for settings of each placement. It declares them in `config.settings`, each a `text`, `boolean` or `number` field with an `id` and, as it needs them, a `label`, a `description` and a `placeholder`. The editor shows each with one input: a text box, a switch or a number box. The component reads the values from `props.config.settings` by field id; a field the merchant leaves empty is missing there. The checkout sends the values to every shopper, so they are public. The platform refuses any other field type and any `ui` on push. The third type parameter of `ComponentProps` types the values:
 
@@ -333,7 +354,7 @@ badge.unmount();
 | Handle | Description |
 | --- | --- |
 | `ready` | Resolves when the component has mounted in its frame. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
-| `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
+| `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`), `fetched` (a `props.fetch` request other than `GET` and `HEAD` settled, once for those that settle close together: the app's backend may have changed your data) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
 | `update(input)` | Re-render with new `value`, `context`, `params`, `readonly`, `locale`, `theme`, `ui` or `config` (`{ settings }`, the placement's settings). Updates made before the component list loads are kept |
 | `emit(event, data)` | Waits for `ready`, then resolves with the last result other than `undefined` of the component's `on` handlers for the event, or rejects with the first error one throws |
 | `focus()` | Moves keyboard focus to the component's first control, for example when your form focuses its first invalid field. During overlay, to the component's modal |
@@ -341,7 +362,7 @@ badge.unmount();
 
 Pass `ui: { config }` to `mount` with the config your page gives Swell UI (a plain, structured-cloneable object), and update it when it changes. Components that use the kit apply it in their frames; others ignore it.
 
-Pass `actions` to `mount` to offer host actions, which components reach only with the deprecated `call(name, data)`; Swell's checkout and dashboard pass none. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
+Pass `actions` to `mount` to offer host actions. The actions `cart.<method>` reach a component as `props.cart.<method>(...)` once you offer every method of `CheckoutCartMethods`, and get the method's arguments as a list: `cart.updateItem` gets `[id, item]`. Components reach an action without a namespace only with the deprecated `call(name, data)`. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
 
 Props and event data must be structured-cloneable. Props that cannot be cloned fire `error`, and at mount they also reject `ready`; event data that cannot be cloned rejects that `emit` call.
 
@@ -369,7 +390,7 @@ methods.on('validity', (error) => { /* … */ });
 const results = await methods.emit('submit', { billing });
 ```
 
-The handle has `ready`, `components` (the mounted components), `on('validity' | 'error')`, `update` (context, params, readonly, locale, theme and ui; a place has no bound value), `emit`, `focus` and `unmount`. `emit` waits for `ready` and resolves with an array, one result per component that handled the event.
+The handle has `ready`, `components` (the mounted components), `on('validity' | 'fetched' | 'error')`, `update` (context, params, readonly, locale, theme and ui; a place has no bound value), `emit`, `focus` and `unmount`. `emit` waits for `ready` and resolves with an array, one result per component that handled the event.
 
 The platform returns every component of the store's active installed apps that declares the target; the host decides which of them to mount. `select` is called once for each of them before any frame is created, with its `name`, `app` (the app id), `targets` and `extension` (`id` and `type`), but not the app settings. It returns `true` for the components to mount; without `select` the place mounts all of them. A `select` that throws fails the place like a failed load: `ready` rejects, `error` fires, and no frames are created. `select` is fixed at mount; remount the place to change the method.
 
