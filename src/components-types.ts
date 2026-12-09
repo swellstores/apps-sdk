@@ -24,7 +24,7 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
    */
   readonly theme: ComponentTheme;
   /**
-   * The host's UI kit settings, for a component whose `config` has `ui: true`. The frame has already applied
+   * The host's UI kit settings, for a component pushed with `ui: true`. The frame has already applied
    * `ui.config` to the kit (`globalThis.SwellUI`) before the first render and on every change.
    */
   readonly ui?: ComponentUi;
@@ -76,7 +76,10 @@ export interface ComponentConfig {
   readonly extension?: { readonly id: string };
   /** Host places the component opts into. */
   readonly targets?: readonly { readonly id: ComponentTarget }[];
-  /** Loads the host's UI kit (Swell UI) into the frame, configured like the host's, before the first render. */
+  /**
+   * Loads the host's UI kit (Swell UI) into the frame, configured like the host's, before the first render. The Swell
+   * CLI sets it when the component's code names a `<swell-*>` element; an explicit value wins.
+   */
   readonly ui?: boolean;
   /** Fields the merchant sets for each placement, in the editor. They reach the component as `props.config.settings`. */
   readonly settings?: readonly ComponentSetting[];

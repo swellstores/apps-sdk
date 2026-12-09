@@ -217,13 +217,16 @@ export default function ColorPicker({ value, setValue, readonly }: ComponentProp
 
 ### Using the host's UI kit
 
-A component that sets `ui: true` in its `config` gets the host's UI kit, Swell UI, configured like the host's, so its controls look like the host page:
+A component that uses Swell UI elements gets the host's UI kit, configured like the host's, so its controls look like the host page:
 
 ```tsx
 // The global SwellUI is ready at the first render; each <swell-*> element loads when its tag first appears
-export const config = { ui: true };
+export default function GiftNote() {
+  return <swell-input label="Gift note" />;
+}
 ```
 
+- The Swell CLI pushes a component with `ui: true` when its built code names a `<swell-*>` element, as a tag in markup or as a whole tag-name string such as `'swell-input'`. An explicit `ui` in the component's `config` wins: `ui: true` for a component that builds tag names at run time, `ui: false` to keep the kit out.
 - The platform answers the frame's `<page>.json` with `ui: { url }` for such a component, and the frame imports the kit's loader from it alongside the component bundle, without waiting for the host.
 - The loader watches the frame's document: each kit element loads on the first use of its tag, and until then it is hidden and keeps its place in the layout.
 - A component that renders kit elements inside a shadow root of its own passes that root to the loader, which then watches it as it watches the document:
@@ -236,7 +239,7 @@ export const config = { ui: true };
 - The types come from `@swell/swell-ui`, which declares the global `SwellUI`, and `@swell/swell-ui/preact`, which types the elements in Preact's JSX. Install the package as a dev dependency, `npm install -D @swell/swell-ui`, and add both to `compilerOptions.types` in `tsconfig.json`. The platform loads the kit's code, so a component imports the kit only as types: the Swell CLI leaves a value import of `@swell/swell-ui` out of the bundle and warns.
 - Before the first render the frame calls `SwellUI.configure(config)` with the config the host passed as `ui.config`; without one the kit keeps its defaults. When the host updates `ui`, the frame configures the kit again and the kit restyles in place; the component re-renders as for any update.
 - When the kit fails to load, the component still mounts without it and reports ready, and then the frame reports the error, which reaches the host's `error` listeners. The component keeps working, including `emit`.
-- A component without `ui: true` never loads the kit.
+- A component pushed without `ui: true` never loads the kit.
 
 ### Payment components
 
