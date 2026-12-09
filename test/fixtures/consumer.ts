@@ -76,6 +76,10 @@ async function webhookRequest(env: SwellHeadersEnv, body: string | Uint8Array) {
   return eventId;
 }
 new SwellError('no');
+const retryAfter: number | undefined = new SwellError('later', { status: 503, retryAfter: 600 }).retryAfter;
+// An app's own error class may supply retryAfter itself, as a field or as an accessor
+class LaterField extends SwellError { retryAfter = 30; }
+class LaterAccessor extends SwellError { get retryAfter() { return 30; } }
 // @ts-expect-error Function execution is not part of the public SDK.
 import type { SwellRequest } from '@swell/apps-sdk/functions';
 import { createComponents, startComponentFrame } from '@swell/apps-sdk/components';
