@@ -13,7 +13,7 @@ applications, use [`swell-js`](https://github.com/swellstores/swell-js).
 npm install @swell/apps-sdk swell-js@^5.9.4
 ```
 
-Supports Node.js 22.22.2+ and Cloudflare Workers, with no Node compatibility flags
+Supports Node.js 22.12+ and Cloudflare Workers, with no Node compatibility flags
 needed in Workers. Includes ES modules, CommonJS and TypeScript declarations.
 
 Version 2 replaces the 1.x theme API. Existing theme applications should remain on
