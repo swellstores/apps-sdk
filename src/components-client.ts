@@ -19,9 +19,11 @@ export interface ComponentsOptions {
 
 type HostActions = Record<string, (data: unknown) => unknown>;
 
-interface NamedMountBase<TValue, TContext> extends ComponentInput<TValue, TContext> {
+export interface NamedMountOptions<TValue = unknown, TContext = Record<string, unknown>> extends ComponentInput<TValue, TContext> {
   /** App id or slug. */
   app: string;
+  /** Component name: the file name in the app's components/ folder. */
+  component: string;
   /** Accessible title of the frame. Defaults to the component name. */
   title?: string;
   /** Host actions the component can call. Built-in actions of payment components win over the same names. */
@@ -29,20 +31,6 @@ interface NamedMountBase<TValue, TContext> extends ComponentInput<TValue, TConte
   /** The component renders in an editor's preview: its payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
   preview?: boolean;
 }
-
-/** Options of mounting one component of an app: by its name, or by the extension it is bound to. */
-export type NamedMountOptions<TValue = unknown, TContext = Record<string, unknown>> = NamedMountBase<TValue, TContext> & (
-  | {
-    /** Component name: the file name in the app's components/ folder. */
-    component: string;
-    extension?: undefined;
-  }
-  | {
-    /** Id of the app's extension in swell.json: mounts the component bound to it with `extension: { id }`. */
-    extension: string;
-    component?: undefined;
-  }
-);
 
 /** A component the platform returned for a place, as `select` sees it. */
 export interface PlaceComponent {
@@ -181,7 +169,7 @@ export function createComponents(options: ComponentsOptions): Components {
   };
 
   function mountNamed<TValue, TContext>(placeholder: HTMLElement, mountOptions: NamedMountOptions<TValue, TContext>): ComponentHandle<TValue> {
-    const { app, component, extension, title, actions, preview, ...input } = mountOptions;
+    const { app, component, title, actions, preview, ...input } = mountOptions;
     const { on, notify } = createListeners();
     const { promise: ready, resolve: markReady, reject: failReady } = deferred();
     // Settles once the frame is embedded, so `emit` still works when the frame starts after `ready` failed
@@ -191,14 +179,10 @@ export function createComponents(options: ComponentsOptions): Components {
 
     load(app).then(({ settings, components = [] }) => {
       if (unmounted) return;
-      const found = components.find(item => (component === undefined ? Boolean(extension) && item.extension?.id === extension : item.name === component));
-      if (!found) {
-        throw new Error(component === undefined
-          ? `Component of extension "${extension}" not found in app "${app}"`
-          : `Component "${component}" not found in app "${app}"`);
-      }
+      const found = components.find(item => item.name === component);
+      if (!found) throw new Error(`Component "${component}" not found in app "${app}"`);
       // `input` carries the updates made while the metadata loaded
-      inner = embed<TValue, TContext>(placeholder, { ...found, settings: found.settings ?? settings }, app, input, title ?? found.name, actions, preview);
+      inner = embed<TValue, TContext>(placeholder, { ...found, settings: found.settings ?? settings }, app, input, title ?? component, actions, preview);
       inner.on('change', value => notify('change', value));
       inner.on('validity', error => notify('validity', error));
       inner.on('error', error => notify('error', error));

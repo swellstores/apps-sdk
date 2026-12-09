@@ -715,34 +715,6 @@ test('mount reports missing containers and components, and retries failed app lo
   assertNotSame(win.document.querySelector('iframe'), null, 'the component frame is mounted');
 });
 
-test('mount by extension mounts the app component bound to it, with its value and changes', async (t) => {
-  const SLOTS = `${FRAME}/.swell/components/Slots?v=1`;
-  globalThis.fetch = async () => Response.json({ settings: {}, components: [
-    { name: 'Banner', src: SRC },
-    { name: 'Slots', src: SLOTS, extension: { id: 'slot-delivery', type: 'shipping' } },
-  ] });
-  t.after(() => { globalThis.fetch = nativeFetch; });
-  const win = hostWindow(t);
-  const slot = win.document.body.appendChild(win.document.createElement('div'));
-  const components = createComponents({ storeId: 'store', publicKey: 'pk' });
-  await assert.rejects(components.mount(slot, { app: 'a1', extension: 'pickup' }).ready, /Component of extension "pickup" not found in app "a1"/);
-  await assert.rejects(components.mount(slot, { app: 'a1' }).ready, /Component of extension "undefined" not found in app "a1"/);
-  const handle = components.mount(slot, { app: 'a1', extension: 'slot-delivery', value: { slot: 'morning' } });
-  t.after(() => handle.unmount());
-  const changes = [];
-  handle.on('change', value => changes.push(value));
-  await flush();
-  const iframe = win.document.querySelector('iframe');
-  assert.equal(new URL(iframe.src).pathname, '/.swell/components/Slots');
-  assert.equal(iframe.title, 'Slots');
-  const { sent, receive } = attachFrame(win);
-  receive({ type: 'hello' });
-  await tick();
-  assert.deepEqual(sent[0].message.props.value, { slot: 'morning' });
-  receive({ type: 'change', value: { slot: 'evening' } });
-  assert.deepEqual(changes, [{ slot: 'evening' }]);
-});
-
 function gatedApp(t) {
   let release;
   globalThis.fetch = () => new Promise(resolve => {
