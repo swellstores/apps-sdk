@@ -226,7 +226,7 @@ export default function GiftNote() {
 }
 ```
 
-- The Swell CLI pushes a component with `ui: true` when its built code names a `<swell-*>` element, as a tag in markup or as a whole tag-name string such as `'swell-input'`. An explicit `ui` in the component's `config` wins: `ui: true` for a component that builds tag names at run time, `ui: false` to keep the kit out.
+- The Swell CLI pushes a component with `ui: true` when its built code creates a `<swell-*>` element: as a tag in markup or JSX, or through `createElement('swell-input')`. An explicit `ui` in the component's `config` wins: `ui: true` for a component that builds tag names at run time, `ui: false` to keep the kit out.
 - The platform answers the frame's `<page>.json` with `ui: { url }` for such a component, and the frame imports the kit's loader from it alongside the component bundle, without waiting for the host.
 - The loader watches the frame's document: each kit element loads on the first use of its tag, and until then it is hidden and keeps its place in the layout.
 - A component that renders kit elements inside a shadow root of its own passes that root to the loader, which then watches it as it watches the document:

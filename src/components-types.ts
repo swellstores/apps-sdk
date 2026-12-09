@@ -80,7 +80,7 @@ export interface ComponentConfig {
   readonly targets?: readonly { readonly id: ComponentTarget }[];
   /**
    * Loads the host's UI kit (Swell UI) into the frame, configured like the host's, before the first render. The Swell
-   * CLI sets it when the component's code names a `<swell-*>` element; an explicit value wins.
+   * CLI sets it when the component's code creates a `<swell-*>` element; an explicit value wins.
    */
   readonly ui?: boolean;
   /** Fields the merchant sets for each placement, in the editor. They reach the component as `props.config.settings`. */
