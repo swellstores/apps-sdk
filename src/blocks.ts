@@ -15,7 +15,9 @@ export const BLOCK_PLACEMENTS: readonly BlockPlacement[] = Object.freeze(['secti
 
 /** Record pickers: the block gets the picked records' ids (a string, or an array of strings in order), never their data. */
 export type BlockPickerType = 'product' | 'products' | 'category' | 'categories' | 'record' | 'records';
-export type BlockPropType = 'text' | 'textarea' | 'url' | 'number' | 'boolean' | 'select' | BlockPickerType;
+/** A page prop's pages: the declaring app's own, or the storefront's (its content pages, fixed routes and every installed app's pages). */
+export type BlockPageFrom = 'app' | 'store';
+export type BlockPropType = 'text' | 'textarea' | 'url' | 'number' | 'boolean' | 'select' | 'page' | BlockPickerType;
 /** A prop of a block: a field the host's editor renders, whose value reaches the block. */
 export interface BlockProp {
   id: string;
@@ -29,6 +31,8 @@ export interface BlockProp {
   max?: number;
   /** A record or records picker's collection: one of the app's own (`apps/<app>/<collection>`). */
   collection?: string;
+  /** A page prop's pages (default store). It has no default: unset, the block uses its own page. */
+  from?: BlockPageFrom;
 }
 
 /**
@@ -113,8 +117,9 @@ const BLOCK_KEYS = new Set(['id', 'label', 'description', 'icon', 'render', 'com
 const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
 const SECTION_TYPE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection']);
-const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select']);
+const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection', 'from']);
+const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select', 'page']);
+const PAGE_FROM = new Set(['app', 'store']);
 const PICKER_TYPES = new Set(['product', 'products', 'category', 'categories', 'record', 'records']);
 const LIST_PICKER_TYPES = new Set(['products', 'categories', 'records']);
 const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -175,14 +180,15 @@ function pickerOf(v: Record<string, unknown>, id: string, type: BlockPickerType,
 }
 
 function propOf(v: unknown): BlockProp | string {
-  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?, collection?}';
+  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?, collection?, from?}';
   const { id, type, min, max, default: d } = v;
   if (typeof id !== 'string' || !PROP_ID_RE.test(id)) return 'id must match [A-Za-z][A-Za-z0-9_]{0,39}';
-  if (typeof type !== 'string' || (!PROP_TYPES.has(type) && !PICKER_TYPES.has(type))) return `(${id}).type must be text, textarea, url, number, boolean, select, product, products, category, categories, record or records`;
+  if (typeof type !== 'string' || (!PROP_TYPES.has(type) && !PICKER_TYPES.has(type))) return `(${id}).type must be text, textarea, url, number, boolean, select, page, product, products, category, categories, record or records`;
   const label = text(v.label);
   if (label === null) return `(${id}).label must be text of 1 to ${BLOCK_LIMITS.label} characters`;
   const description = v.description === undefined ? undefined : text(v.description, BLOCK_LIMITS.description);
   if (description === null) return `(${id}).description must be text of 1 to ${BLOCK_LIMITS.description} characters`;
+  if (v.from !== undefined && (type !== 'page' || !PAGE_FROM.has(v.from as string))) return `(${id}).from must be app or store, of a page prop only`;
   if (PICKER_TYPES.has(type)) return pickerOf(v, id, type as BlockPickerType, label, description);
   if (v.collection !== undefined) return `(${id}).collection is a record or records prop's`;
   const num = (x: unknown) => x === undefined || (typeof x === 'number' && Number.isFinite(x));
@@ -201,6 +207,8 @@ function propOf(v: unknown): BlockProp | string {
     }
     if (!options.length || options.length !== list.length) return `(${id}).options must be 1 to ${BLOCK_LIMITS.options} {value, label}, each value once`;
   } else if (v.options !== undefined) return `(${id}).options are a select prop's`;
+  // Unset, a page prop means the block's own page
+  if (type === 'page' && d !== undefined) return `(${id}).default isn't allowed on a page prop`;
   const ok = d === undefined || (
     type === 'boolean' ? typeof d === 'boolean'
       : type === 'number' ? typeof d === 'number' && Number.isFinite(d) && !(typeof min === 'number' && d < min) && !(typeof max === 'number' && d > max)
@@ -210,6 +218,7 @@ function propOf(v: unknown): BlockProp | string {
   return {
     id, type: type as BlockPropType, label, ...(description ? { description } : {}), ...(d !== undefined ? { default: d as string | number | boolean } : {}),
     ...(options ? { options } : {}), ...(min !== undefined ? { min: min as number } : {}), ...(max !== undefined ? { max: max as number } : {}),
+    ...(type === 'page' ? { from: (v.from as BlockPageFrom | undefined) ?? 'store' } : {}),
   };
 }
 
