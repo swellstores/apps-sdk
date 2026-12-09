@@ -77,7 +77,7 @@ export interface TargetHandle {
   readonly components: readonly { app: string; name: string }[];
   on(event: 'validity', handler: (error: string | null) => void): () => void;
   on(event: 'error', handler: (error: Error) => void): () => void;
-  /** A component's `props.fetch` request other than GET and HEAD settled, as `ComponentHandle` fires it. */
+  /** A component's `props.fetch` request to the app's origin other than GET and HEAD settled, as `ComponentHandle` fires it. */
   on(event: 'fetched', handler: () => void): () => void;
   update(input: ComponentInput<never>): void;
   /** Sends an event to every component of the place; resolves with their results in order. */

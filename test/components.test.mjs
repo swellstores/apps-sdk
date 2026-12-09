@@ -1522,7 +1522,7 @@ test('fetch adds the component token only to requests to the frame origin', asyn
 const FETCHED_WAIT = 150;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('fetch tells the host once requests other than GET and HEAD have settled, one message for those close together', async (t) => {
+test('fetch tells the host once requests to the frame origin other than GET and HEAD have settled, one message for those close together', async (t) => {
   const { win, calls, send, types } = startFrame(t);
   const answers = [];
   win.fetch = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
@@ -1531,11 +1531,17 @@ test('fetch tells the host once requests other than GET and HEAD have settled, o
   const { fetch } = calls[0][1];
   const fetched = () => types().filter(type => type === 'fetched').length;
 
+  // a write to another origin, such as analytics or a payment provider, tells nothing
+  const other = fetch('https://api.example.com/v1/charges', { method: 'PUT' });
+  answers.at(-1).resolve(new Response('{}'));
+  await other;
+  await wait(FETCHED_WAIT);
+  assert.equal(fetched(), 0);
+
   const reads = [fetch('/functions/app/points'), fetch('/functions/app/points', { method: 'HEAD' })];
   const writes = [
     fetch('/functions/app/redeem', { method: 'POST' }),
     fetch(new Request(`${FRAME}/app-api/redeem`, { method: 'delete' })),
-    fetch('https://api.example.com/v1/charges', { method: 'PUT' }),
   ];
   answers.forEach(({ resolve }) => resolve(new Response('{}')));
   await Promise.all([...reads, ...writes]);

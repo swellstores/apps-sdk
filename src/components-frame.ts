@@ -154,16 +154,17 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   const post = (message: FrameMessage) => parent.postMessage(wrap(channel, message), parentOrigin);
   const fail = (error: unknown) => post({ type: 'error', message: errorMessage(error) });
 
-  // The token only goes to the app origin (functions, /app-api), never to third parties.
+  // The app origin (functions, /app-api): the token goes only there, never to third parties
+  const toApp = (input: RequestInfo | URL) =>
+    new URL(input instanceof Request ? input.url : String(input), win.location.href).origin === win.location.origin;
   const withToken: typeof fetch = (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), win.location.href);
-    if (!token || url.origin !== win.location.origin) return win.fetch(input, init);
+    if (!token || !toApp(input)) return win.fetch(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     headers.set(TOKEN_HEADER, token);
     return win.fetch(input, { ...init, headers });
   };
-  // A request other than GET and HEAD may change the host's data through the app's backend: once it settles, success
-  // or failure, and no other settles for FETCHED_MS, the host hears of it
+  // A request other than GET and HEAD to the app origin may change the host's data through the app's backend: once it
+  // settles, success or failure, and no other settles for FETCHED_MS, the host hears of it
   let fetched = 0;
   const settled = () => {
     win.clearTimeout(fetched);
@@ -171,7 +172,8 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   };
   const fetchWithToken: typeof fetch = (input, init) => {
     const response = withToken(input, init);
-    if (!/^(GET|HEAD)$/i.test(init?.method ?? (input instanceof Request ? input.method : 'GET'))) response.then(settled, settled);
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    if (!/^(GET|HEAD)$/i.test(method) && toApp(input)) response.then(settled, settled);
     return response;
   };
 

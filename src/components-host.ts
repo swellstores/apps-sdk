@@ -20,8 +20,8 @@ export interface ComponentHandle<TValue = unknown> {
   on(event: 'validity', handler: (error: string | null) => void): () => void;
   on(event: 'error', handler: (error: Error) => void): () => void;
   /**
-   * A `props.fetch` request other than GET and HEAD settled, success or failure: the app's backend may have changed
-   * the host's data, so a host reads it again. Requests that settle close together fire it once.
+   * A `props.fetch` request to the app's origin other than GET and HEAD settled, success or failure: the app's backend
+   * may have changed the host's data, so a host reads it again. Requests that settle close together fire it once.
    */
   on(event: 'fetched', handler: () => void): () => void;
   /** Re-renders the component with new data. */
