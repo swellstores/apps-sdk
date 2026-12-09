@@ -69,7 +69,7 @@ const products = await backend.get('/products', { limit: 10 });
 For an external server, read credentials from your server configuration:
 
 ```ts
-const backend = new SwellBackendAPI({ storeId, secretKey, apiHost });
+const backend = new SwellBackendAPI({ storeId, secretKey, apiHost: 'https://api.swell.store' });
 ```
 
 ### Storefront API calls

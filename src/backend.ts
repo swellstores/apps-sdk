@@ -133,9 +133,19 @@ export class SwellBackendAPI {
     return result;
   }
 
+  /**
+   * Reads a record or a list. An id that does not exist is not a failure: it resolves empty, so test `if (!record)`.
+   * A non-2xx answer rejects with a `SwellError` (`status`, `code`, `body`); a network failure rejects with the native error.
+   */
   get<T = SwellData>(path: string, query?: SwellData): Promise<T> { return this.#makeRequest('GET', path, query); }
+  /**
+   * Updates a record. A non-2xx answer rejects with a `SwellError`; so does data that validation refuses, with
+   * status 400 and the field errors as `body`. A network failure rejects with the native error.
+   */
   put<T = SwellData>(path: string, data?: any): Promise<T> { return this.#makeRequest('PUT', path, data); }
+  /** Creates a record. Rejects as `put` does. */
   post<T = SwellData>(path: string, data?: any): Promise<T> { return this.#makeRequest('POST', path, data); }
+  /** Deletes a record. Rejects as `put` does. */
   delete<T = SwellData>(path: string, data?: any): Promise<T> { return this.#makeRequest('DELETE', path, data); }
 
   /** Reads installed-app settings; defaults to the configured app ID and rejects when neither ID is supplied. */
