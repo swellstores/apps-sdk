@@ -45,7 +45,8 @@ export interface BlockPosition {
 /**
  * What a host's editor renders a block from, never a shopper's data: exactly one of `source` (one of the same app's
  * `storefront.data` ids, meaning that source's declared sample) and `data`, and for the canvas's stand-in when no frame
- * runs, `image` (on Swell's CDN; a `frontend://` file is left out until `swell app push` uploads it) and `height` (px).
+ * runs, `image` (on Swell's CDN; a `frontend://` file is accepted and left out, as push doesn't upload it yet) and
+ * `height` (px).
  */
 export interface BlockSample {
   source?: string;
