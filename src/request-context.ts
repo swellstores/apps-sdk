@@ -69,8 +69,9 @@ export interface SwellRequestContext {
   readonly signatureVerified: boolean;
 }
 
-function invalidContext(): SwellError {
-  return new SwellError('Missing or invalid Swell context', { status: 401, code: 'invalid_swell_context' });
+// One status and code for every cause. The message names the two causes a developer can act on.
+function invalidContext(message = 'Missing or invalid Swell context'): SwellError {
+  return new SwellError(message, { status: 401, code: 'invalid_swell_context' });
 }
 
 function decode(value: string): Uint8Array {
@@ -96,6 +97,7 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
   }
   const vaultUrl = options.vaultUrl === undefined ? undefined : validateUrl(options.vaultUrl, 'vaultUrl');
   const token = headers.get('Swell-Context');
+  if (token === null) throw invalidContext('No Swell-Context header: Swell adds one to each request it routes to the app');
   if (!token || token.length > 16_384) throw invalidContext();
   let payload: Record<string, unknown>;
   let header: Record<string, unknown>;
@@ -115,12 +117,14 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
     if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, new TextEncoder().encode(`${parts[0]}.${parts[1]}`))) throw invalidContext();
   }
 
+  let context: SwellRequestContext;
+  let expired: boolean;
   try {
     const now = Date.now() / 1000;
     // The issuer controls token lifetime; allow five seconds for clock skew.
     if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > now + 5 ||
-        typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= now - 5 ||
-        payload.exp <= payload.iat) throw invalidContext();
+        typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= payload.iat) throw invalidContext();
+    expired = payload.exp <= now - 5;
     if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf > now + 5)) throw invalidContext();
     for (const field of ['store_id', 'app_id', 'installation_id']) requireString(payload[field], field);
     if (payload.aud !== payload.app_id || (options.appId !== undefined && payload.aud !== options.appId) ||
@@ -140,7 +144,7 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       requireString(payload.admin.user_id, 'admin.user_id');
       storeUser = Object.freeze({ userId: payload.admin.user_id, storeId: payload.store_id as string });
     }
-    return Object.freeze({
+    context = Object.freeze({
       storeId: payload.store_id as string, appId: payload.app_id as string,
       installationId: payload.installation_id as string,
       environmentId: (payload.environment_id as string | null | undefined) ?? undefined,
@@ -158,6 +162,9 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       vaultUrl, storeUser, signatureVerified: verify,
     });
   } catch { throw invalidContext(); }
+  // Said last, of a context with nothing else wrong. One is valid for about a minute.
+  if (expired) throw invalidContext('Swell context expired: verify it once, when the request arrives');
+  return context;
 }
 
 /**

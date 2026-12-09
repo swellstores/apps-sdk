@@ -527,7 +527,8 @@ error handling; `message` is for people and may change.
 - Function invocation failures retain the response payload, or the invocation envelope
   when the payload is null or absent, in `body`.
 - Header verification uses 401 / `invalid_swell_context` for absent, malformed, expired
-  or rejected tokens, and 503 / `swell_jwks_unavailable` for key-service failures.
+  or rejected tokens, and 503 / `swell_jwks_unavailable` for key-service failures. The
+  message says when the header is absent or the context expired.
   Webhook verification uses 401 / `invalid_swell_webhook` and the same 503.
 - Backend/storefront network errors remain native. Local configuration errors may be
   ordinary `Error` instances; not every failure is a `SwellError`.
