@@ -120,3 +120,63 @@ test('skills.answer answers a swell_skill tool use, and a missing topic as an er
   globalThis.fetch = async () => Response.json({ type: 'error', error: { type: 'api_error', message: 'failed', code: 'server_error' } }, { status: 500 });
   await assert.rejects(ai.skills.answer({ id: 't3', input: { topic: 'x' } }, ['swell-app']), error => error.status === 500);
 });
+
+test('a call takes a signal, and an aborted call rejects without a retry', async () => {
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    assert.ok(init.signal instanceof AbortSignal);
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  };
+  const controller = new AbortController();
+  const pending = createAI({ ...options, retries: 2 }).messages.create({ model: 'swell-data', max_tokens: 1, messages: [] }, { signal: controller.signal });
+  controller.abort(new Error('deadline'));
+  await assert.rejects(pending, /deadline/);
+  assert.equal(calls, 1);
+});
+
+test('retries repeats a busy, failed or unreachable call, and never a refusal', async () => {
+  const answers = [];
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  const busy = () => Response.json({ type: 'error', error: { type: 'rate_limit_error', message: 'Busy', code: 'rate_limited' } }, { status: 429, headers: { 'Retry-After': '0' } });
+  const ok = () => Response.json({ content: [], stop_reason: 'end_turn', swell: { task: 'data', model: 'm' } });
+  const body = { model: 'swell-data', max_tokens: 1, messages: [] };
+
+  answers.push(busy(), new Response('down', { status: 503, headers: { 'Retry-After': '0' } }), ok());
+  assert.equal((await createAI({ ...options, retries: 2 }).messages.create(body)).stop_reason, 'end_turn');
+  assert.equal(calls, 3);
+
+  calls = 0; answers.push(busy(), busy());
+  await assert.rejects(createAI({ ...options, retries: 1 }).messages.create(body), error => error.status === 429 && error.code === 'rate_limited');
+  assert.equal(calls, 2);
+
+  calls = 0; answers.push(Response.json({ type: 'error', error: { type: 'billing_error', message: 'Out', code: 'ai_credits_exhausted' } }, { status: 402 }));
+  await assert.rejects(createAI({ ...options, retries: 3 }).messages.create(body), error => error.status === 402);
+  assert.equal(calls, 1);
+
+  calls = 0; answers.push(new TypeError('fetch failed'), ok());
+  assert.equal((await createAI({ ...options, retries: 1 }).images.create({ model: 'swell-image', prompt: 'x' })).stop_reason, 'end_turn');
+  assert.equal(calls, 2);
+
+  calls = 0; answers.push(busy());
+  await assert.rejects(createAI(options).status(), error => error.status === 429);
+  assert.equal(calls, 1);
+});
+
+test('an abort during a retry wait rejects at once', async () => {
+  globalThis.fetch = async () => new Response('busy', { status: 429, headers: { 'Retry-After': '30' } });
+  const started = Date.now();
+  await assert.rejects(createAI({ ...options, retries: 1 }).messages.create({ model: 'swell-data', max_tokens: 1, messages: [] }, { signal: AbortSignal.timeout(50) }),
+    error => error.name === 'TimeoutError');
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('retries is a whole number from 0 to 5', () => {
+  for (const retries of [-1, 6, 1.5, '2']) assert.throws(() => createAI({ ...options, retries }), /retries/);
+});
