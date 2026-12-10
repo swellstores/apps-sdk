@@ -281,7 +281,7 @@ export default function Card({ payment, on, context }: PaymentComponentProps) {
 A component in a hosted checkout place works with the props every component gets:
 
 - `context` is a `CheckoutContext`; a payment method's component gets a `PaymentContext`. The context types come from `@swell/app-types` and `@swell/apps-sdk/components` re-exports them, with `CheckoutCart`, `CheckoutCartItem`, `CheckoutOrder` and `PaymentMethodInfo`.
-- `value` holds the app's own fields that the place binds. `setValue(fields)` writes the fields it is given; when the host rejects the write, it sends the previous value back and fires `error`.
+- `value` holds the app's own fields that the place binds, as one object. `setValue(value)` sets the whole object, so pass it with the change: `setValue({ ...value, gift_message })`. When the host rejects the write, it sends the previous value back and fires `error`.
 - `setValidity(message)` holds the checkout's next step and shows the message; `setValidity(null)` releases it.
 - `props.fetch` adds the component token, which names the cart, to requests to the app's own origin. Once such a request other than `GET` and `HEAD` settles, the checkout reads the cart again, once for requests that settle close together, so a change the app's backend made shows in `context.cart`.
 
