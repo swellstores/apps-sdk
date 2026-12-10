@@ -13,7 +13,7 @@ applications, use [`swell-js`](https://github.com/swellstores/swell-js).
 npm install @swell/apps-sdk swell-js@^5.9.4
 ```
 
-Supports Node.js 22.22.2+ and Cloudflare Workers, with no Node compatibility flags
+Supports Node.js 22.12+ and Cloudflare Workers, with no Node compatibility flags
 needed in Workers. Includes ES modules, CommonJS and TypeScript declarations.
 
 Version 2 replaces the 1.x theme API. Existing theme applications should remain on
@@ -71,7 +71,7 @@ const products = await backend.get('/products', { limit: 10 });
 For an external server, read credentials from your server configuration:
 
 ```ts
-const backend = new SwellBackendAPI({ storeId, secretKey, apiHost });
+const backend = new SwellBackendAPI({ storeId, secretKey, apiHost: 'https://api.swell.store' });
 ```
 
 ### Storefront API calls
@@ -583,7 +583,8 @@ error handling; `message` is for people and may change.
 - Function invocation failures retain the response payload, or the invocation envelope
   when the payload is null or absent, in `body`.
 - Header verification uses 401 / `invalid_swell_context` for absent, malformed, expired
-  or rejected tokens, and 503 / `swell_jwks_unavailable` for key-service failures.
+  or rejected tokens, and 503 / `swell_jwks_unavailable` for key-service failures. The
+  message says when the header is absent or the context expired.
   Webhook verification uses 401 / `invalid_swell_webhook` and the same 503.
 - Backend/storefront network errors remain native. Local configuration errors may be
   ordinary `Error` instances; not every failure is a `SwellError`.

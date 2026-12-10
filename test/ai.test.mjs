@@ -95,6 +95,7 @@ test('images, status, runs and skills call their routes', async () => {
   await ai.images.create({ model: 'swell-image', prompt: 'A cat', size: '1024x1024' });
   assert.deepEqual((await ai.runs.start('context.token')).scopes, ['read_products']);
   await assert.rejects(ai.runs.start(''), /Swell-Context/);
+  const sent = calls.length; await assert.rejects(ai.runs.start(null), /Swell-Context/); assert.equal(calls.length, sent);
   await ai.skills.list();
   await ai.skills.read(null);
   await ai.skills.read('swell-app/SKILL.md#Models', ['swell-app', 'swell-backend-api']);

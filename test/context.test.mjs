@@ -110,6 +110,38 @@ test('the issuer controls token lifetime; expiry is still enforced', async t => 
   await assert.rejects(resolve(claims), invalid);
 });
 
+test('the message names an absent header and an expired context; bad claims and signatures keep the general one', async t => {
+  const { signer, env, resolve } = fixture();
+  const now = Math.floor(Date.now() / 1000); t.mock.method(Date, 'now', () => now * 1000);
+  const says = text => error => invalid(error) && error.message === text;
+  const general = says('Missing or invalid Swell context');
+  const isExpired = says('Swell context expired: verify it once, when the request arrives');
+  const expired = { iat: now - 66, exp: now - 6 };
+  await assert.rejects(verifySwellContext(new Headers(), { env }), says('No Swell-Context header: Swell adds one to each request it routes to the app'));
+  await assert.rejects(verifySwellContext(new Headers({ 'Swell-Context': '' }), { env }), general);
+  await assert.rejects(resolve(expired), isExpired);
+  // The five seconds of clock tolerance end exactly here
+  await assert.rejects(resolve({ iat: now - 65, exp: now - 5 }), isExpired);
+  assert.ok(await resolve({ iat: now - 64, exp: now - 4 }));
+  for (const claims of [{ aud: 'other' }, { exp: null }, { admin_url: '/relative' }, { store_id: '' }, { iat: now - 6, exp: now - 6 }]) {
+    await assert.rejects(resolve(claims), general);
+  }
+  // Expiry is said last: of a context that is for this app and store, with a signature that held
+  await assert.rejects(resolve({ ...expired, aud: 'other' }), general);
+  await assert.rejects(resolve(expired, { appId: 'other' }), general);
+  await assert.rejects(resolve(expired, { storeId: 'other' }), general);
+  await assert.rejects(resolve({ ...expired, nbf: 'soon' }), general);
+  const [head, body, signature] = signer.token(expired).split('.');
+  const forged = `${head}.${body}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
+  await assert.rejects(verifySwellContext(new Headers({ 'Swell-Context': forged }), { env }), general);
+  // An error of the caller's own header reader is not passed on
+  const reader = { get: name => {
+    if (name === 'Swell-Context') return signer.token({});
+    throw new SwellError('Reader failed', { status: 503, code: 'reader_down' });
+  } };
+  await assert.rejects(verifySwellContext(reader, { env }), general);
+});
+
 test('malformed JWTs and unsupported JOSE headers fail without fetching keys', async () => {
   const { signer, env } = fixture();
   globalThis.fetch = () => assert.fail('unexpected fetch');

@@ -68,6 +68,10 @@ test('backend verbs, JSON/text bodies and structured errors preserve wrapper con
   await assert.rejects(api.put('/products/1', {}), error => error.status === 400 && error.code === undefined && error.body.name.code === 'REQUIRED');
   const error = new SwellError({ error: { code: 'transaction_conflict', message: 'Conflict' } }, { retry: false });
   assert.equal(error.message, 'Conflict'); assert.equal(error.isRetryable, true); assert.equal(error.retry, false);
+  assert.equal(error.retryAfter, undefined);
+  assert.equal(new SwellError('Try later', { status: 503, retryAfter: 600 }).retryAfter, 600);
+  class Later extends SwellError { get retryAfter() { return 30; } }
+  assert.equal(new Later('Try later').retryAfter, 30);
 });
 
 test('backend sends non-ASCII bodies intact, with Content-Length counted in bytes', async () => {

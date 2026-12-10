@@ -135,12 +135,15 @@ export class SwellAI {
       this.#json('POST', '/images', body, undefined, options),
   };
 
-  readonly runs = {
+  // `start` is declared as a method, so a stand-in that takes only a string still fits its type.
+  readonly runs: {
     /**
      * Starts a run for the dashboard user an app request came from. Pass that request's Swell-Context header as it came.
      * Rejects when it names no dashboard user (a function, a cron, a shopper): use the app's own key then.
      */
-    start: async (swellContext: string): Promise<SwellAIRun> => {
+    start(swellContext: string | null): Promise<SwellAIRun>;
+  } = {
+    start: async swellContext => {
       requireString(swellContext, 'Swell-Context');
       return this.#json('POST', '/runs', undefined, { 'Swell-Context': swellContext });
     },

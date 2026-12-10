@@ -76,6 +76,10 @@ async function webhookRequest(env: SwellHeadersEnv, body: string | Uint8Array) {
   return eventId;
 }
 new SwellError('no');
+const retryAfter: number | undefined = new SwellError('later', { status: 503, retryAfter: 600 }).retryAfter;
+// An app's own error class may supply retryAfter itself, as a field or as an accessor
+class LaterField extends SwellError { retryAfter = 30; }
+class LaterAccessor extends SwellError { get retryAfter() { return 30; } }
 // @ts-expect-error Function execution is not part of the public SDK.
 import type { SwellRequest } from '@swell/apps-sdk/functions';
 import { createComponents, startComponentFrame } from '@swell/apps-sdk/components';
@@ -199,5 +203,9 @@ function banner(element: HTMLElement, context: BlockMountContext) { element.text
 const ai = createAI({ storeUrl: 'https://s.swell.store', secretKey: 'k' });
 const reply: Promise<SwellAIMessage> = ai.messages.create({ model: 'swell-data', max_tokens: 100, messages: [], swell: { effort: 'low', skills: ['swell-app'] } });
 const run: Promise<SwellAIRun> = ai.runs.start('context');
+// The header as a request gives it: a missing one rejects when the run starts
+ai.runs.start(new Headers().get('Swell-Context'));
+// A stand-in written when start took only a string still fits
+const startStandIn: typeof ai.runs.start = (context: string) => run;
 // @ts-expect-error apps name a task, never a provider's model
 ai.messages.create({ model: 'claude-opus-5-5', max_tokens: 1, messages: [] });
