@@ -412,10 +412,11 @@ const apps = readInstalledBlocks(installations, {
 blockAllowedOn(block, 'product');       // where a merchant may place a block, and where it renders
 blockPlacedAs(block, 'inline');         // offered inside sections that accept app blocks; 'section': as a section of its own
 block.position;                         // { page, after?, before?, section? }: where to offer adding it, never placed without the merchant
+block.sample;                           // { source | data, image?, height? }: what the editor renders it from, never a shopper's data
 const csp = blockCspSources(scriptApps, componentApps); // { scriptSrc, connectSrc, imgSrc, frameSrc }
 ```
 
-Each app has its blocks, its script (an https URL on its installation's frontend) with its `integrity`, the third-party `connect` and `img` origins its script uses, and for `component` blocks the `frame` origin they load from. `readAppBlocks` reads one entry whose `script` is already an https URL. A block's `position` only steers the editor's offer, so one that breaks its rules is left out (`onProblem` says so) and the block kept.
+Each app has its blocks, its script (an https URL on its installation's frontend) with its `integrity`, the third-party `connect` and `img` origins its script uses, and for `component` blocks the `frame` origin they load from. `readAppBlocks` reads one entry whose `script` is already an https URL. A block's `position` only steers the editor's offer, and its `sample` only the editor's render (`source`, one of the app's `storefront.data` ids, or `data`, at most 8 KB of JSON; an `image` on Swell's CDN and a `height` from 40 to 1200 px for the canvas's stand-in), so one that breaks its rules is left out (`onProblem` says so) and the block kept. A `frontend://` image is accepted and left out: `swell app push` doesn't upload it to Swell's CDN yet.
 
 Render each placed block as `<div class="swell-app-block" data-app-block="<app>/<block>" data-app-props="<json>">…fallback…</div>`, load each app's script once on pages that hold its `script` blocks, and start the runtimes:
 

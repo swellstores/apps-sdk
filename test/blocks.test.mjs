@@ -56,7 +56,7 @@ test('readInstalledBlocks skips uninstalled, inactive and undeclared installatio
   ] }, { origin, onProblem: (m) => problems.push(m) });
   assert.deepEqual(apps, []);
   assert.deepEqual(problems, [
-    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?}; left out',
+    'the installed app "block_demo"\'s storefront.embeds (block_demo).blocks[2] must be {id: [a-z0-9_]{1,40}, label, description?, icon?, render?, component?, pages?, placements?, position?, props?, sample?}; left out',
     'the installed app "block_demo"\'s storefront.embeds.script must be a frontend:// link on the app\'s frontend; left out',
     'the installed app "block_demo"\'s storefront.embeds must be {version?, script?, integrity?, connect?, img?, blocks}; left out',
   ]);
@@ -150,6 +150,34 @@ test('readAppBlocks keeps record pickers: a list picker\'s max (10 when unset), 
   ]);
 });
 
+test('readAppBlocks keeps page props: from the app or the store (store when unset), no default', () => {
+  const read = (props) => readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', props }] }, { at: 'x' });
+  const r = read([
+    { id: 'invoices_page', type: 'page', label: 'Open invoices page', description: 'Leave empty for the app\'s own page.', from: 'app' },
+    { id: 'link', type: 'page', label: 'Link', from: 'store' },
+    { id: 'more', type: 'page', label: 'More' },
+  ]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.app.blocks[0].props, [
+    { id: 'invoices_page', type: 'page', label: 'Open invoices page', description: 'Leave empty for the app\'s own page.', from: 'app' },
+    { id: 'link', type: 'page', label: 'Link', from: 'store' },
+    { id: 'more', type: 'page', label: 'More', from: 'store' },
+  ]);
+  const problem = (prop) => {
+    const r = read([{ id: 'p', type: 'page', label: 'P', ...prop }]);
+    assert.equal(r.ok, false);
+    return r.problem.replace('x (demo).blocks[0] (b).props[0] ', '');
+  };
+  assert.equal(problem({ from: 'theme' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ type: 'text', from: 'app' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ type: 'products', from: 'store' }), '(p).from must be app or store, of a page prop only');
+  assert.equal(problem({ default: '/wholesale/invoices' }), '(p).default isn\'t allowed on a page prop');
+  assert.equal(problem({ collection: 'invoices' }), '(p).collection is a record or records prop\'s');
+  assert.equal(problem({ max: 1 }), '(p).min and max are numbers (min at most max) of a number prop');
+  assert.equal(problem({ options: [{ value: '/', label: 'Home' }] }), '(p).options are a select prop\'s');
+  assert.equal(problem({ type: 'color' }), '(p).type must be text, textarea, url, number, boolean, select, page, product, products, category, categories, record or records');
+});
+
 test('readAppBlocks keeps a block\'s position, and leaves out one that breaks its rules but keeps the block', () => {
   const read = (block) => {
     const problems = [];
@@ -171,6 +199,39 @@ test('readAppBlocks keeps a block\'s position, and leaves out one that breaks it
   const inline = 'section names the section type an inline block goes inside, and is required when it is inline only';
   dropped({ page: 'home', section: 'hero' }, inline);
   dropped({ page: 'home' }, inline, { placements: ['inline'] });
+});
+
+test('readAppBlocks keeps a block\'s sample, and leaves out one that breaks its rules but keeps the block', () => {
+  const read = (sample) => {
+    const problems = [];
+    const r = readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', sample }] }, { at: 'x', onProblem: (m) => problems.push(m) });
+    assert.equal(r.ok, true);
+    return [r.app.blocks[0].sample, problems];
+  };
+  const CDN = 'https://cdn.swell.store/swell-apps/terms.png';
+  assert.deepEqual(read({ source: 'terms', image: CDN, height: 320 }), [{ source: 'terms', image: CDN, height: 320 }, []]);
+  assert.deepEqual(read({ data: { terms: 'Net 30' }, height: 40 }), [{ data: { terms: 'Net 30' }, height: 40 }, []]);
+  assert.deepEqual(read({ data: null }), [{ data: null }, []]);
+  // a frontend:// image is the declaration's file before push uploads it: accepted, not shown
+  assert.deepEqual(read({ source: 'terms', image: 'frontend://previews/terms.webp', height: 1200 }), [{ source: 'terms', height: 1200 }, []]);
+  const dropped = (sample, why) => assert.deepEqual(read(sample), [undefined, [`x (demo).blocks[0] (b).sample ${why}; left out`]], JSON.stringify(sample));
+  dropped('terms', 'must be {source | data, image?, height?}');
+  dropped({ source: 'terms', alt: 'Terms' }, 'must be {source | data, image?, height?}');
+  dropped({}, 'must have exactly one of source and data');
+  dropped({ source: 'terms', data: {} }, 'must have exactly one of source and data');
+  dropped({ source: 'Terms' }, 'source must name one of the app\'s storefront.data sources');
+  dropped({ data: { x: 'y'.repeat(BLOCK_LIMITS.sampleData) } }, `data must be JSON of at most ${BLOCK_LIMITS.sampleData} bytes`);
+  const image = 'image must be a frontend:// PNG, WebP or JPEG file, or its address on Swell\'s CDN';
+  dropped({ data: {}, image: 'https://example.com/terms.png' }, image);
+  dropped({ data: {}, image: 'frontend://previews/terms.gif' }, image);
+  for (const height of [39, 1201, 320.5, '320']) dropped({ data: {}, height }, 'height must be a whole number of pixels from 40 to 1200');
+});
+
+test('readInstalledBlocks keeps a block\'s sample', () => {
+  const sample = { source: 'banner', image: 'https://cdn.swell.store/swell-apps/banner.png' };
+  const [app] = readInstalledBlocks({ results: [installation({ ...DEMO, blocks: [{ ...DEMO.blocks[0], sample }, DEMO.blocks[1]] })] }, { origin });
+  assert.deepEqual(app.blocks[0].sample, sample);
+  assert.equal(app.blocks[1].sample, undefined);
 });
 
 test('appFrontendOrigin is the installation origin on the store\'s domain, and nothing for another host', () => {
