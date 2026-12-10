@@ -21,6 +21,9 @@
     "test:browser": "npm run build && node scripts/verify-components-browser.mjs",
     "verify": "npm test && npm run typecheck && npm run test:package && npm run test:boundaries && npm run test:worker"
   },
+  "dependencies": {
+    "@swell/app-types": "^1.5.1"
+  },
   "peerDependencies": {
     "swell-js": ">=5.9.4"
   },
