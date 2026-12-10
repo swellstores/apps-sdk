@@ -26,8 +26,14 @@ export interface NamedMountOptions<TValue = unknown, TContext = Record<string, u
   component: string;
   /** Accessible title of the frame. Defaults to the component name. */
   title?: string;
-  /** Host actions the component can call. Built-in actions of payment components win over the same names. */
+  /**
+   * Host actions: `cart.<method>` reaches the component as that method of `props.cart` once every method is offered,
+   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
+   * same names.
+   */
   actions?: HostActions;
+  /** The component renders in an editor's preview: its payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
+  preview?: boolean;
 }
 
 /** A component the platform returned for a place, as `select` sees it. */
@@ -52,8 +58,14 @@ export interface TargetMountOptions<TContext = Record<string, unknown>> extends 
   select?: (component: PlaceComponent) => boolean;
   /** Accessible title of the frames. Defaults to each component's name. */
   title?: string;
-  /** Host actions the components can call. Built-in actions of payment components win over the same names. */
+  /**
+   * Host actions: `cart.<method>` reaches the components as that method of `props.cart` once every method is offered,
+   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
+   * same names.
+   */
   actions?: HostActions;
+  /** The components render in an editor's preview: their payment actions reject with 'Payments run in the live checkout.' and reach no vault. */
+  preview?: boolean;
 }
 
 /** Options of mounting one component by name. Mounting by place takes `TargetMountOptions`. */
@@ -65,6 +77,8 @@ export interface TargetHandle {
   readonly components: readonly { app: string; name: string }[];
   on(event: 'validity', handler: (error: string | null) => void): () => void;
   on(event: 'error', handler: (error: Error) => void): () => void;
+  /** A component's `props.fetch` request to the app's origin other than GET and HEAD settled, as `ComponentHandle` fires it. */
+  on(event: 'fetched', handler: () => void): () => void;
   update(input: ComponentInput<never>): void;
   /** Sends an event to every component of the place; resolves with their results in order. */
   emit<T = unknown>(event: string, data?: unknown): Promise<T[]>;
@@ -101,6 +115,9 @@ interface AppComponents {
 }
 
 const DEFAULT_VAULT_URL = 'https://vault.schema.io';
+// A preview takes no payment: its intents are refused in the page
+const refuseIntent = () => Promise.reject(new Error('Payments run in the live checkout.'));
+const PREVIEW_PAYMENT_ACTIONS = Object.freeze({ createIntent: refuseIntent, getIntent: refuseIntent });
 
 /** Renders installed apps' components. Create one instance per store. */
 export function createComponents(options: ComponentsOptions): Components {
@@ -123,16 +140,19 @@ export function createComponents(options: ComponentsOptions): Components {
     return request;
   };
 
-  // Embeds one component: payment components also get the intent actions, read with the latest cart
-  const embed = <TValue, TContext>(placeholder: HTMLElement, meta: ComponentMeta, app: string, input: ComponentInput<TValue, TContext>, title: string, actions?: Record<string, (data: unknown) => unknown>) => {
+  // Embeds one component: payment components also get the intent actions, read with the latest cart, or refused in a
+  // preview
+  const embed = <TValue, TContext>(placeholder: HTMLElement, meta: ComponentMeta, app: string, input: ComponentInput<TValue, TContext>, title: string, actions?: Record<string, (data: unknown) => unknown>, preview?: boolean) => {
     const current = { context: input.context as unknown };
     const payment = meta.extension?.type === 'payment' && meta.gateway
-      ? paymentActions({
-        vaultUrl: options.vaultUrl ?? DEFAULT_VAULT_URL,
-        publicKey: options.publicKey,
-        gateway: meta.gateway,
-        accountId: () => (current.context as { cart?: { account_id?: string } } | undefined)?.cart?.account_id,
-      })
+      ? preview
+        ? PREVIEW_PAYMENT_ACTIONS
+        : paymentActions({
+          vaultUrl: options.vaultUrl ?? DEFAULT_VAULT_URL,
+          publicKey: options.publicKey,
+          gateway: meta.gateway,
+          accountId: () => (current.context as { cart?: { account_id?: string } } | undefined)?.cart?.account_id,
+        })
       : {};
     const handle = embedComponent<TValue, TContext>(placeholder, {
       ...input, src: meta.src, settings: meta.settings, title,
@@ -159,7 +179,7 @@ export function createComponents(options: ComponentsOptions): Components {
   };
 
   function mountNamed<TValue, TContext>(placeholder: HTMLElement, mountOptions: NamedMountOptions<TValue, TContext>): ComponentHandle<TValue> {
-    const { app, component, title, actions, ...input } = mountOptions;
+    const { app, component, title, actions, preview, ...input } = mountOptions;
     const { on, notify } = createListeners();
     const { promise: ready, resolve: markReady, reject: failReady } = deferred();
     // Settles once the frame is embedded, so `emit` still works when the frame starts after `ready` failed
@@ -172,10 +192,11 @@ export function createComponents(options: ComponentsOptions): Components {
       const found = components.find(item => item.name === component);
       if (!found) throw new Error(`Component "${component}" not found in app "${app}"`);
       // `input` carries the updates made while the metadata loaded
-      inner = embed<TValue, TContext>(placeholder, { ...found, settings: found.settings ?? settings }, app, input, title ?? component, actions);
+      inner = embed<TValue, TContext>(placeholder, { ...found, settings: found.settings ?? settings }, app, input, title ?? component, actions, preview);
       inner.on('change', value => notify('change', value));
       inner.on('validity', error => notify('validity', error));
       inner.on('error', error => notify('error', error));
+      inner.on('fetched', () => notify('fetched', undefined));
       markEmbedded();
       inner.ready.then(markReady, failReady);
     }).catch((error) => {
@@ -212,7 +233,7 @@ export function createComponents(options: ComponentsOptions): Components {
   }
 
   function mountTarget<TContext>(placeholder: HTMLElement, mountOptions: TargetMountOptions<TContext>): TargetHandle {
-    const { target, select, title, actions, ...input } = mountOptions;
+    const { target, select, title, actions, preview, ...input } = mountOptions;
     const { on, notify } = createListeners();
     const { promise: ready, resolve: markReady, reject: failReady } = deferred();
     let handles: ComponentHandle<never>[] = [];
@@ -231,9 +252,10 @@ export function createComponents(options: ComponentsOptions): Components {
           const slot = placeholder.ownerDocument.createElement('div');
           placeholder.appendChild(slot);
           slots.push(slot);
-          const handle = embed<never, TContext>(slot, meta, meta.app ?? '', input, title ?? meta.name, actions);
+          const handle = embed<never, TContext>(slot, meta, meta.app ?? '', input, title ?? meta.name, actions, preview);
           handle.on('validity', error => notify('validity', error));
           handle.on('error', error => notify('error', error));
+          handle.on('fetched', () => notify('fetched', undefined));
           handles.push(handle);
         }
       } catch (error) {

@@ -245,12 +245,14 @@ test('host ignores messages from other origins, windows and channels', async (t)
   assert.equal(sent[0].message.type, 'init');
 });
 
-test('frame messages resolve ready and drive change, validity, resize and overlay', async (t) => {
+test('frame messages resolve ready and drive change, validity, fetched, resize and overlay', async (t) => {
   const { win, placeholder, handle, sent, receive } = embed(t);
   const changes = [];
   const validity = [];
+  const fetched = [];
   handle.on('change', value => changes.push(value));
   handle.on('validity', error => validity.push(error));
+  handle.on('fetched', (...args) => fetched.push(args));
   receive({ type: 'hello' });
   await tick();
   receive({ type: 'ready' });
@@ -258,11 +260,13 @@ test('frame messages resolve ready and drive change, validity, resize and overla
   receive({ type: 'change', value: 'green' });
   receive({ type: 'validity', error: 'Required' });
   receive({ type: 'validity', error: 5 });
+  receive({ type: 'fetched' });
   receive({ type: 'resize', height: 239.4 });
   receive({ type: 'resize', height: Number.NaN });
   await tick();
   assert.deepEqual(changes, ['green']);
   assert.deepEqual(validity, ['Required', null]);
+  assert.deepEqual(fetched, [[undefined]]);
   assert.equal(placeholder.style.height, '240px');
   win.document.documentElement.style.overflow = 'auto';
   receive({ type: 'overlay', on: true });
@@ -644,6 +648,85 @@ test('built-in payment actions win over host actions of the same name', async (t
   assert.deepEqual(sent.at(-1).message.result, { from: 'vault' });
 });
 
+const PREVIEW_REFUSAL = 'Payments run in the live checkout.';
+
+// The frame's `payment.*` methods and the deprecated `call` send the same call message
+for (const [how, options, metadata] of [
+  ['by name', { app: 'razorpay', component: 'Razorpay' }, paymentMetadata],
+  ['by place', { target: 'checkout.payment.methods' }, () => ({ components: [{ ...paymentMetadata().components[0], app: 'a1', settings: {} }] })],
+]) {
+  test(`a payment component mounted ${how} in a preview refuses both intents in the page, with no vault request`, async (t) => {
+    const vault = [];
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/intent')) { vault.push(url); return Response.json({ $status: 200, $data: { from: 'vault' } }); }
+      return Response.json(metadata());
+    };
+    t.after(() => { globalThis.fetch = nativeFetch; });
+    const win = hostWindow(t);
+    const slot = win.document.body.appendChild(win.document.createElement('div'));
+    const handle = createComponents({ storeId: 'store', publicKey: 'pk' }).mount(slot, { ...options, context: { cart: {} }, preview: true });
+    t.after(() => handle.unmount());
+    await flush();
+    const { sent, receive } = attachFrame(win);
+    receive({ type: 'hello' });
+    await tick();
+    assert.deepEqual(sent[0].message.actions.sort(), ['createIntent', 'getIntent']);
+    receive({ type: 'call', call: 1, name: 'createIntent', data: { amount: 5 } });
+    receive({ type: 'call', call: 2, name: 'getIntent', data: { id: 'pi_1' } });
+    await flush();
+    assert.deepEqual(sent.slice(-2).map(({ message }) => [message.call, message.error]), [[1, PREVIEW_REFUSAL], [2, PREVIEW_REFUSAL]]);
+    assert.deepEqual(vault, []);
+  });
+}
+
+// The checkout's cart actions work on the editor's demo cart, as its own item and code controls do
+for (const [how, options, metadata] of [
+  ['by name', { app: 'a', component: 'Picker' }, () => ({ settings: {}, components: [{ name: 'Picker', src: SRC }] })],
+  ['by place', { target: 'checkout.summary.totals.before' }, () => ({ components: [{ name: 'Picker', src: SRC, app: 'a1', targets: [], settings: {} }] })],
+]) {
+  test(`a component mounted ${how} in a preview reaches the host's cart actions, and the host hears of its fetches`, async (t) => {
+    globalThis.fetch = async () => Response.json(metadata());
+    t.after(() => { globalThis.fetch = nativeFetch; });
+    const win = hostWindow(t);
+    const slot = win.document.body.appendChild(win.document.createElement('div'));
+    const added = [];
+    const handle = createComponents({ storeId: 'store', publicKey: 'pk' }).mount(slot, {
+      ...options, preview: true, actions: { 'cart.addItem': ([item]) => { added.push(item); return { grand_total: 5 }; } },
+    });
+    t.after(() => handle.unmount());
+    let fetched = 0;
+    handle.on('fetched', () => { fetched += 1; });
+    await flush();
+    const { sent, receive } = attachFrame(win);
+    receive({ type: 'hello' });
+    await tick();
+    assert.deepEqual(sent[0].message.actions, ['cart.addItem']);
+    receive({ type: 'call', call: 1, name: 'cart.addItem', data: [{ product_id: 'p1' }] });
+    receive({ type: 'fetched' });
+    await flush();
+    assert.deepEqual(added, [{ product_id: 'p1' }]);
+    assert.deepEqual(sent.at(-1).message.result, { grand_total: 5 });
+    assert.equal(fetched, 1);
+  });
+}
+
+test('built-in payment actions win over host actions of the same name in a preview too', async (t) => {
+  globalThis.fetch = async () => Response.json(paymentMetadata());
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const win = hostWindow(t);
+  const slot = win.document.body.appendChild(win.document.createElement('div'));
+  const handle = createComponents({ storeId: 'store', publicKey: 'pk' })
+    .mount(slot, { app: 'razorpay', component: 'Razorpay', context: { cart: {} }, preview: true, actions: { createIntent: () => ({ from: 'host' }) } });
+  t.after(() => handle.unmount());
+  await flush();
+  const { sent, receive } = attachFrame(win);
+  receive({ type: 'hello' });
+  await tick();
+  receive({ type: 'call', call: 1, name: 'createIntent', data: {} });
+  await flush();
+  assert.equal(sent.at(-1).message.error, PREVIEW_REFUSAL);
+});
+
 test('mount reports missing containers and components, and retries failed app loads', async (t) => {
   let status = 503;
   const urls = [];
@@ -1007,6 +1090,51 @@ test('host sends its theme and gives the frame element the same color scheme', a
   assert.deepEqual(sent.at(-1).message.props, { theme: 'light' });
 });
 
+test('host sends the placement config on init and on update, and none when it has none', async (t) => {
+  const { handle, sent, receive } = embed(t, { config: { settings: { text: 'Free shipping' } } });
+  receive({ type: 'hello' });
+  await tick();
+  assert.deepEqual(sent[0].message.props.config, { settings: { text: 'Free shipping' } });
+
+  handle.update({ config: { settings: { text: 'Free returns' } } });
+  assert.equal(sent.at(-1).message.type, 'update');
+  assert.deepEqual(sent.at(-1).message.props, { config: { settings: { text: 'Free returns' } } });
+
+  const plain = embed(t);
+  plain.receive({ type: 'hello' });
+  await tick();
+  assert.equal('config' in plain.sent[0].message.props, false);
+});
+
+test('frame gives the component the placement config, empty settings from a host that sends none, and re-renders on update', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.deepEqual(calls[0][1].config, { settings: {} });
+
+  send({ type: 'update', props: { config: { settings: { text: 'Free shipping' } } } });
+  await tick();
+  assert.deepEqual(calls.map(([name]) => name), ['mount', 'update']);
+  assert.deepEqual(calls.at(-1)[1].config, { settings: { text: 'Free shipping' } });
+  assert.equal(calls.at(-1)[1].value, 'red');
+
+  const configured = startFrame(t);
+  configured.send({ type: 'init', props: { ...HOST_PROPS, config: { settings: { icon: true } } }, token: null });
+  await tick();
+  assert.deepEqual(configured.calls[0][1].config, { settings: { icon: true } });
+});
+
+test('a component mounted by name gets the config updates made while its app loads', async (t) => {
+  const { win, handle, release } = gatedApp(t);
+  handle.update({ config: { settings: { text: 'Free returns' } } });
+  release();
+  await flush();
+  const { sent, receive } = attachFrame(win);
+  receive({ type: 'hello' });
+  await tick();
+  assert.deepEqual(sent[0].message.props.config, { settings: { text: 'Free returns' } });
+});
+
 test("host keeps the frame element's color scheme for a frame runtime that applies no theme", async (t) => {
   const { iframe, handle, sent, receive } = embed(t, { theme: 'dark' });
   receive({ type: 'hello' });
@@ -1278,6 +1406,91 @@ test('call keeps its identity across renders', async (t) => {
   assert.equal(calls[0][1].call, calls[1][1].call);
 });
 
+test('payment sends the host payment actions and settles with their replies', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent'] });
+  await tick();
+  const { payment } = calls[0][1];
+  const created = payment.createIntent({ amount: 100 });
+  const read = payment.getIntent({ id: 'pi_1' });
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [['createIntent', { amount: 100 }], ['getIntent', { id: 'pi_1' }]]);
+  send({ type: 'reply', call: sentCalls[0].call, result: { id: 'pi_1' } });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'Invalid signature' });
+  assert.deepEqual(await created, { id: 'pi_1' });
+  await assert.rejects(read, /Invalid signature/);
+});
+
+test('payment is missing unless the host offers both payment actions', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.equal('payment' in calls[0][1], false);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent'] });
+  await tick();
+  assert.equal('payment' in calls.at(-1)[1], false);
+});
+
+test('payment keeps its identity across renders', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent'] });
+  await tick();
+  send({ type: 'update', props: { value: 'blue' } });
+  await tick();
+  assert.equal(typeof calls[0][1].payment.createIntent, 'function');
+  assert.equal(calls[0][1].payment, calls[1][1].payment);
+});
+
+const CART_ACTIONS = ['addItem', 'updateItem', 'removeItem', 'setItems', 'applyCoupon', 'removeCoupon', 'applyGiftcard', 'removeGiftcard'].map(name => `cart.${name}`);
+
+test('cart is in the props when the host offers every cart action, and keeps its identity across renders', async (t) => {
+  const { calls, send } = startFrame(t);
+  // one cart action short
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent', ...CART_ACTIONS.slice(1)] });
+  await tick();
+  assert.equal('cart' in calls[0][1], false);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS });
+  await tick();
+  send({ type: 'update', props: { value: 'blue' } });
+  await tick();
+  const [before, after] = calls.slice(-2).map(([, props]) => props);
+  assert.deepEqual(Object.keys(before.cart).map(name => `cart.${name}`), CART_ACTIONS);
+  assert.equal('payment' in before, false);
+  assert.equal(before.cart, after.cart);
+});
+
+test('a cart method sends its arguments as a list and settles with the reply', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS });
+  await tick();
+  const { cart } = calls[0][1];
+  const updated = cart.updateItem('i1', { quantity: 2 });
+  const added = cart.addItem({ product_id: 'p1' });
+  const removed = cart.removeCoupon();
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [
+    ['cart.updateItem', ['i1', { quantity: 2 }]],
+    ['cart.addItem', [{ product_id: 'p1' }]],
+    ['cart.removeCoupon', []],
+  ]);
+  send({ type: 'reply', call: sentCalls[0].call, result: { grand_total: 20 } });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'Out of stock' });
+  send({ type: 'reply', call: sentCalls[2].call, result: { grand_total: 30 } });
+  assert.deepEqual(await updated, { grand_total: 20 });
+  await assert.rejects(added, /Out of stock/);
+  assert.deepEqual(await removed, { grand_total: 30 });
+});
+
+test('call reaches no action of a namespace, without a round trip', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS });
+  await tick();
+  await assert.rejects(calls[0][1].call('cart.addItem', [{}]), /Unknown host action "cart.addItem"/);
+  assert.equal(posted.filter(({ message }) => message.type === 'call').length, 0);
+});
+
 test('fetch adds the component token only to requests to the frame origin', async (t) => {
   const { win, calls, send } = startFrame(t);
   const seen = [];
@@ -1304,6 +1517,52 @@ test('fetch adds the component token only to requests to the frame origin', asyn
     ['/app-api/risk', 't2'],
     ['/app-api/risk', null],
   ]);
+});
+
+const FETCHED_WAIT = 150;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('fetch tells the host once requests to the frame origin other than GET and HEAD have settled, one message for those close together', async (t) => {
+  const { win, calls, send, types } = startFrame(t);
+  const answers = [];
+  win.fetch = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
+  send({ type: 'init', props: HOST_PROPS, token: 't1' });
+  await tick();
+  const { fetch } = calls[0][1];
+  const fetched = () => types().filter(type => type === 'fetched').length;
+
+  // a write to another origin, such as analytics or a payment provider, tells nothing
+  const other = fetch('https://api.example.com/v1/charges', { method: 'PUT' });
+  answers.at(-1).resolve(new Response('{}'));
+  await other;
+  await wait(FETCHED_WAIT);
+  assert.equal(fetched(), 0);
+
+  const reads = [fetch('/functions/app/points'), fetch('/functions/app/points', { method: 'HEAD' })];
+  const writes = [
+    fetch('/functions/app/redeem', { method: 'POST' }),
+    fetch(new Request(`${FRAME}/app-api/redeem`, { method: 'delete' })),
+  ];
+  answers.forEach(({ resolve }) => resolve(new Response('{}')));
+  await Promise.all([...reads, ...writes]);
+  // nothing while a request is in flight or until the close ones have settled
+  assert.equal(fetched(), 0);
+  await wait(FETCHED_WAIT);
+  assert.equal(fetched(), 1);
+
+  // a failed request counts too, and still rejects for the component
+  const failed = fetch('/functions/app/redeem', { method: 'POST' });
+  answers.at(-1).reject(new TypeError('Failed to fetch'));
+  await assert.rejects(failed, /Failed to fetch/);
+  await wait(FETCHED_WAIT);
+  assert.equal(fetched(), 2);
+
+  // reads alone tell nothing
+  const read = fetch('/functions/app/points');
+  answers.at(-1).resolve(new Response('{}'));
+  await read;
+  await wait(FETCHED_WAIT);
+  assert.equal(fetched(), 2);
 });
 
 test('frame ignores messages from other origins, windows and channels', async (t) => {

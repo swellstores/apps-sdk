@@ -1,5 +1,7 @@
+import type { SwellCheckoutCartMethods, SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentContext } from '@swell/app-types/index.js';
+
 /** Props every app component receives. Places differ only in what they put into them. */
-export interface ComponentProps<TValue = unknown, TContext = Record<string, unknown>> {
+export interface ComponentProps<TValue = unknown, TContext = Record<string, unknown>, TSettings = Record<string, unknown>> {
   /** Bound value, when the place provides one. */
   readonly value: TValue;
   setValue(value: TValue): void;
@@ -9,6 +11,11 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
   readonly params: Readonly<Record<string, unknown>>;
   /** The app's public settings. */
   readonly settings: Readonly<Record<string, unknown>>;
+  /**
+   * What the merchant set for this placement: `settings` holds the values of the fields the component's `config`
+   * declares in `settings`, by field id. Empty when the host sets none.
+   */
+  readonly config: { readonly settings: Readonly<TSettings> };
   readonly locale: string;
   readonly readonly: boolean;
   /**
@@ -17,7 +24,7 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
    */
   readonly theme: ComponentTheme;
   /**
-   * The host's UI kit settings, for a component whose `config` has `ui: true`. The frame has already applied
+   * The host's UI kit settings, for a component pushed with `ui: true`. The frame has already applied
    * `ui.config` to the kit (`globalThis.SwellUI`) before the first render and on every change.
    */
   readonly ui?: ComponentUi;
@@ -33,10 +40,34 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
    */
   on(event: string, handler: (data: unknown) => unknown): () => void;
   /**
-   * Calls an action the host offers, such as `createIntent` for payment components, and resolves
-   * with its result. Rejects with the host's error, or with `Unknown host action "<name>"`.
+   * Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount`
+   * whose name has no namespace, or a payment component's `createIntent` and `getIntent`. Rejects with the host's
+   * error, or with `Unknown host action "<name>"`.
+   * @deprecated In Swell's checkout and dashboard it reaches only a payment component's `createIntent` and
+   * `getIntent`; use `payment` of `PaymentComponentProps`.
    */
   call<T = unknown>(name: string, data?: unknown): Promise<T>;
+}
+
+/** Props of a component the merchant placed in the checkout, and of a shipping extension's component inside its delivery option. */
+export interface CheckoutComponentProps<TValue = unknown, TSettings = Record<string, unknown>>
+  extends ComponentProps<TValue, SwellCheckoutContext, TSettings>, SwellCheckoutComponentProps {}
+
+/** Props of a payment extension's component, in its payment method. */
+export interface PaymentComponentProps<TValue = unknown, TCart extends object = Record<string, unknown>, TSettings = Record<string, unknown>>
+  extends ComponentProps<TValue, SwellPaymentContext<TCart>, TSettings> {
+  /** The payment intents of the method, through the Swell vault. */
+  readonly payment: ComponentPayment;
+  /** Changes the cart on the checkout steps. While the method's payment runs, a call rejects at once. */
+  readonly cart?: SwellCheckoutCartMethods;
+}
+
+/** The host's payment actions, each resolving with the vault's answer or rejecting with its error. */
+export interface ComponentPayment {
+  /** Creates a payment intent with the gateway; the account comes from `context.cart.account_id`. */
+  createIntent<T = unknown>(data?: unknown): Promise<T>;
+  /** Reads a payment intent from the gateway. */
+  getIntent<T = unknown>(data?: unknown): Promise<T>;
 }
 
 export type ComponentTheme = 'light' | 'dark';
@@ -53,8 +84,29 @@ export interface ComponentConfig {
   readonly extension?: { readonly id: string };
   /** Host places the component opts into. */
   readonly targets?: readonly { readonly id: ComponentTarget }[];
-  /** Loads the host's UI kit (Swell UI) into the frame, configured like the host's, before the first render. */
+  /**
+   * Loads the host's UI kit (Swell UI) into the frame, configured like the host's, before the first render. The Swell
+   * CLI sets it when the component's code creates a `<swell-*>` element; an explicit value wins.
+   */
   readonly ui?: boolean;
+  /** Fields the merchant sets for each placement, in the editor. They reach the component as `props.config.settings`. */
+  readonly settings?: readonly ComponentSetting[];
+}
+
+/**
+ * A field the merchant sets for each placement: a line of text, a switch or a number, each with one input in the
+ * editor. Its value is public: the checkout sends it to every shopper. Unset, it is missing from
+ * `props.config.settings`.
+ */
+export interface ComponentSetting {
+  /** The key of its value in `props.config.settings`. */
+  readonly id: string;
+  readonly type: 'text' | 'boolean' | 'number';
+  readonly label?: string;
+  /** Help under the input. */
+  readonly description?: string;
+  /** Shown in an empty text or number input. */
+  readonly placeholder?: string;
 }
 
 /** Module the CLI builds for each component. */
@@ -76,6 +128,8 @@ export interface ComponentInput<TValue = unknown, TContext = Record<string, unkn
   theme?: ComponentTheme;
   /** The host's UI kit config, a plain structured-cloneable object, applied in the frames of components that use the kit. Update it when it changes. */
   ui?: { config?: object };
+  /** What the merchant set for this placement. Update it when the merchant changes it. */
+  config?: { settings: Record<string, unknown> };
 }
 
 /** Short-lived platform token. `expires` is in epoch seconds. */
@@ -86,27 +140,3 @@ export interface ComponentToken {
 
 /** A host place id. The SDK knows no list: the platform defines places and validates ids on push. */
 export type ComponentTarget = string;
-
-export interface PaymentMethodInfo {
-  readonly id: string;
-  readonly name?: string;
-  readonly mode?: string;
-}
-
-export interface PaymentContext<TCart extends object = Record<string, unknown>> {
-  readonly cart: TCart & { readonly account_id?: string; readonly currency?: string; readonly capture_total?: number };
-  readonly method?: PaymentMethodInfo;
-}
-
-export interface PaymentSubmitData {
-  readonly billing: Record<string, unknown>;
-}
-
-export interface PaymentRedirectData {
-  readonly params: Record<string, string>;
-}
-
-/** What a payment component's `submit` and `redirect` handlers return: merged into the cart's billing. */
-export interface PaymentSubmitResult {
-  readonly billing: Record<string, unknown>;
-}

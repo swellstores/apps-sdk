@@ -22,7 +22,7 @@ const fixtures = {
   blocksRegistry: `import {startBlockRegistry} from '@swell/apps-sdk/blocks'; startBlockRegistry({apps:['a'],storefront:{storeId:'s',storefrontId:'f',mode:'live'}});`,
 };
 const reports = {};
-const forbidden = /(?:node:|themes-sdk|liquid|cache-manager|keyv|lodash(?:-es)?(?:\/|$))/i;
+const forbidden = /(?:node:|themes-sdk|liquid|cache-manager|keyv|app-types|lodash(?:-es)?(?:\/|$))/i;
 const baseOptions = { bundle: true, format: 'esm', platform: 'browser', target: 'es2022', conditions: ['workerd', 'browser'], minify: true, metafile: true, write: false, logLevel: 'silent' };
 const profiles = {
   browser: {},
@@ -80,7 +80,8 @@ const componentsBrowser = await build({ ...baseOptions, conditions: ['browser'],
 assert.ok(!/server-only/.test(componentsBrowser.outputFiles[0].text), 'Components resolved to the browser refusal');
 const blocksBrowser = await build({ ...baseOptions, conditions: ['browser'], stdin: { contents: `import {startBlockRegistry} from '@swell/apps-sdk/blocks'; console.log(startBlockRegistry);`, resolveDir: fixture } });
 assert.ok(!/server-only/.test(blocksBrowser.outputFiles[0].text), 'Blocks resolved to the browser refusal');
-assert.deepEqual(pkg.dependencies ?? {}, {});
+// @swell/app-types carries only types; the forbidden pattern keeps it out of every bundle
+assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['@swell/app-types']);
 assert.deepEqual(pkg.peerDependencies, { 'swell-js': '>=5.9.4' });
 await writeFile(join(output, 'bundles.json'), JSON.stringify(reports, null, 2));
 console.table(Object.fromEntries(Object.entries(reports).map(([name, { raw, gzip }]) => [name, { raw, gzip }])));

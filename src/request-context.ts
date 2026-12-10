@@ -43,8 +43,10 @@ export interface SwellRequestContext {
   readonly surface?: SwellSurface;
   /** The storefront host the shopper used (custom domains included), on storefront requests. */
   readonly storefrontHost?: string;
-  /** The logged-in customer on a storefront request. Says who is logged in, not what they may see. */
+  /** The logged-in customer on a storefront or checkout request. Says who is logged in, not what they may see. */
   readonly accountId?: string;
+  /** The cart the shopper's checkout addresses, on a checkout request. */
+  readonly cartId?: string;
   /** The storefront's deployment mode on a storefront request. */
   readonly mode?: SwellStorefrontMode;
   /**
@@ -125,7 +127,7 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
     for (const field of ['store_id', 'app_id', 'installation_id']) requireString(payload[field], field);
     if (payload.aud !== payload.app_id || (options.appId !== undefined && payload.aud !== options.appId) ||
         (options.storeId !== undefined && payload.store_id !== options.storeId)) throw invalidContext();
-    for (const field of ['environment_id', 'storefront_id']) {
+    for (const field of ['environment_id', 'storefront_id', 'cart_id']) {
       if (payload[field] != null) requireString(payload[field], field);
     }
     if (payload.surface != null && !SURFACES.includes(payload.surface)) throw invalidContext();
@@ -148,6 +150,7 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       surface: (payload.surface as SwellSurface | null | undefined) ?? undefined,
       storefrontHost: (payload.storefront_host as string | null | undefined) ?? undefined,
       accountId: (payload.account_id as string | null | undefined) ?? undefined,
+      cartId: (payload.cart_id as string | null | undefined) ?? undefined,
       mode: (payload.mode as SwellStorefrontMode | null | undefined) ?? undefined,
       clientIp: (payload.client_ip as string | null | undefined) ?? undefined,
       hostApp: (payload.host_app as string | null | undefined) ?? undefined,

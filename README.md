@@ -37,6 +37,8 @@ const context = await verifySwellContext(request.headers, {
 
 When an app component makes the request, `context.surface` says where it runs: `'admin'`, `'checkout'` or `'storefront'`. Treat `'storefront'` and `'checkout'` calls like public routes; check `context.surface === 'admin'` before doing anything that only a merchant may do.
 
+On a `'checkout'` call, `context.cartId` is the cart the shopper's checkout addresses and `context.accountId` the signed-in shopper (`undefined` for a guest). Read that cart with the Backend API rather than trusting cart data the browser sends.
+
 ### Storefront requests
 
 A storefront app block calls its app through Swell: from the page through the storefront's app proxy (`/.swell/apps/<app_id>/<path>` on the storefront's own address, forwarded to your frontend's `/app-api/storefront/<path>`), or from a block component with `props.fetch`. Either way the context says which storefront it came from, so the app needs no list of allowed origins:
@@ -209,23 +211,27 @@ export default function ColorPicker({ value, setValue, readonly }: ComponentProp
 | `context` | Data of the place: for a content field `{ record, field }` |
 | `params` | Configuration from the place that uses the component |
 | `settings` | The app's public settings |
+| `config` | What the merchant set where the component is placed: `config.settings` holds the values of the fields the component declares in its `config.settings` (see [Checkout components](#checkout-components)), and is empty when the host sets none |
 | `locale`, `readonly` | Display locale and read-only state |
 | `theme` | The host's color theme, `'light'` or `'dark'`, re-rendered when it changes. The frame sets it as `data-theme` and `color-scheme` on its root from its start, so CSS can follow it with `:root[data-theme="dark"]`. The frame's body also starts from the host's text where the component sits, its font, size, line height, color and font smoothing; any style of yours overrides it |
 | `ui` | The host's UI kit settings (`{ config }`), for a component that uses the kit (see [Using the host's UI kit](#using-the-hosts-ui-kit)) |
 | `setValidity(error)` | Report a validation error, or `null` when valid |
 | `fetch` | Like `fetch`, but requests to the app's own origin (app functions, `/app-api`) carry a platform token when the host provides one, so they receive a verified `Swell-Context` with `surface` |
-| `call(name, data)` | Calls a host action and resolves with its result; payment components get `createIntent` and `getIntent` |
+| `call(name, data)` | Deprecated. Calls an action the host offers and resolves with its result: one of the `actions` the host passes to `mount` whose name has no namespace (see [Rendering components](#rendering-components)), or a payment component's `createIntent` and `getIntent`. In Swell's checkout and dashboard `call` reaches only the payment actions, which a payment component uses through `payment` (see [Payment components](#payment-components)) |
 | `on(event, handler)` | Handle a host event. Returns a function that removes the handler. Every handler of the event runs, in the order registered, each after the previous one settles; the first error thrown answers the host's `emit`, otherwise the last result other than `undefined` does. A handler registered again, as an effect does on a re-render, moves to the end, so keep steps that depend on each other in one handler. One removed while the event runs is skipped, and one registered meanwhile runs from the next event |
 
 ### Using the host's UI kit
 
-A component that sets `ui: true` in its `config` gets the host's UI kit, Swell UI, configured like the host's, so its controls look like the host page:
+A component that uses Swell UI elements gets the host's UI kit, configured like the host's, so its controls look like the host page:
 
 ```tsx
 // The global SwellUI is ready at the first render; each <swell-*> element loads when its tag first appears
-export const config = { ui: true };
+export default function GiftNote() {
+  return <swell-input label="Gift note" />;
+}
 ```
 
+- The Swell CLI pushes a component with `ui: true` when its built code creates a `<swell-*>` element: as a tag in markup or JSX, or through `createElement('swell-input')`. An explicit `ui` in the component's `config` wins: `ui: true` for a component that builds tag names at run time, `ui: false` to keep the kit out.
 - The platform answers the frame's `<page>.json` with `ui: { url }` for such a component, and the frame imports the kit's loader from it alongside the component bundle, without waiting for the host.
 - The loader watches the frame's document: each kit element loads on the first use of its tag, and until then it is hidden and keeps its place in the layout.
 - A component that renders kit elements inside a shadow root of its own passes that root to the loader, which then watches it as it watches the document:
@@ -238,7 +244,7 @@ export const config = { ui: true };
 - The types come from `@swell/swell-ui`, which declares the global `SwellUI`, and `@swell/swell-ui/preact`, which types the elements in Preact's JSX. Install the package as a dev dependency, `npm install -D @swell/swell-ui`, and add both to `compilerOptions.types` in `tsconfig.json`. The platform loads the kit's code, so a component imports the kit only as types: the Swell CLI leaves a value import of `@swell/swell-ui` out of the bundle and warns.
 - Before the first render the frame calls `SwellUI.configure(config)` with the config the host passed as `ui.config`; without one the kit keeps its defaults. When the host updates `ui`, the frame configures the kit again and the kit restyles in place; the component re-renders as for any update.
 - When the kit fails to load, the component still mounts without it and reports ready, and then the frame reports the error, which reaches the host's `error` listeners. The component keeps working, including `emit`.
-- A component without `ui: true` never loads the kit.
+- A component pushed without `ui: true` never loads the kit.
 
 ### Payment components
 
@@ -246,29 +252,78 @@ A component becomes the UI of a payment method by declaring the extension it imp
 
 ```tsx
 import { useEffect } from 'preact/hooks';
-import type { ComponentProps, PaymentContext, PaymentSubmitResult } from '@swell/apps-sdk/components';
+import type { PaymentComponentProps, PaymentSubmitResult } from '@swell/apps-sdk/components';
 
 export const config = {
   extension: { id: 'card' },
   targets: [{ id: 'checkout.payment.methods' }],
 };
 
-export default function Card({ call, on, context }: ComponentProps<never, PaymentContext>) {
+export default function Card({ payment, on, context }: PaymentComponentProps) {
   // Register in an effect, whose cleanup (the function `on` returns) removes the handler of the previous render
   useEffect(() => on('submit', async (): Promise<PaymentSubmitResult> => {
-    const intent = await call<{ id: string }>('createIntent', { amount: context.cart.capture_total });
+    const intent = await payment.createIntent<{ id: string }>({ amount: context.cart.capture_total });
     return { billing: { intent } };
-  }), [on, call, context]);
+  }), [on, payment, context]);
   return <div>Card form</div>;
 }
 ```
 
 - `extension: { id }` ties the component to an extension of the app's `swell.json`. An object is the new contract; a string is the legacy `swell.app` contract.
 - `targets: [{ id: 'checkout.payment.methods' }]` opts the component into hosted checkout's payment methods place.
-- `PaymentContext` is the `context`: the `cart` (with `account_id`, `currency`, `capture_total`) and the selected `method`. Pass your own cart type as its generic.
+- A payment component declares its props as `PaymentComponentProps`: the props of every component, with a `PaymentContext` as `context` (the `target` place, the `cart` with `account_id`, `currency` and `capture_total`, and the selected `method`), `payment`, and `cart`, the cart methods of [Checkout components](#checkout-components). Pass your own cart type as its second generic, `PaymentComponentProps<never, MyCart>`.
 - `submit` (data `PaymentSubmitData`) and `redirect` (data `PaymentRedirectData`, after a redirect back to checkout) handlers return `{ billing }` (`PaymentSubmitResult`), which is merged into the cart's billing.
-- `call('createIntent' | 'getIntent', data)` creates or reads a payment intent through the Swell vault; the account comes from `context.cart.account_id`. The cart in `context` comes from the host page, so when the amount matters, compute or verify it on the server in `create_intent`.
+- `payment.createIntent(data)` and `payment.getIntent(data)` create or read a payment intent through the Swell vault; the account comes from `context.cart.account_id`. The cart in `context` comes from the host page, so when the amount matters, compute or verify it on the server in `create_intent`.
 - Render visible content before opening a modal, so the customer sees the component in the payment methods list.
+
+### Checkout components
+
+A component in a hosted checkout place works with the props every component gets:
+
+- `context` is a `CheckoutContext`; a payment method's component gets a `PaymentContext`. The context types come from `@swell/app-types` and `@swell/apps-sdk/components` re-exports them, with `CheckoutCart`, `CheckoutCartItem`, `CheckoutOrder` and `PaymentMethodInfo`.
+- `value` holds the app's own fields that the place binds. `setValue(fields)` writes the fields it is given; when the host rejects the write, it sends the previous value back and fires `error`.
+- `setValidity(message)` holds the checkout's next step and shows the message; `setValidity(null)` releases it.
+- `props.fetch` adds the component token, which names the cart, to requests to the app's own origin. Once such a request other than `GET` and `HEAD` settles, the checkout reads the cart again, once for requests that settle close together, so a change the app's backend made shows in `context.cart`.
+
+A component the merchant placed in the checkout, and a shipping extension's component inside its delivery option, declares its props as `CheckoutComponentProps`. Every component on the checkout steps, a payment method's included, changes the cart through `props.cart`, the swell-js cart methods: `addItem(item)`, `updateItem(id, item)`, `removeItem(id)`, `setItems(items)`, `applyCoupon(code)`, `removeCoupon()`, `applyGiftcard(code)` and `removeGiftcard(id)`, typed as `CheckoutCartMethods` with items as `CheckoutCartItemInput`. The checkout runs each one at a time with its own cart writes, after a payment in progress, and the server applies its rules: it sets the prices and checks stock, limits and coupons. A method resolves with the new `CheckoutCart` once every component has it in `context.cart`, and rejects with the server's message, which the component shows. A payment method's own component that calls one while its payment runs is refused at once with `The cart can't change while the payment runs.` `cart` is missing on the order page, whose cart is the placed order.
+
+```tsx
+import { useState } from 'preact/hooks';
+import type { CheckoutComponentProps } from '@swell/apps-sdk/components';
+
+// The protection plan's product
+const PLAN = '<product id>';
+
+export default function ProtectionPlan({ cart, context }: CheckoutComponentProps) {
+  const [error, setError] = useState('');
+  if (!cart || context.cart.items.some(item => item.product_id === PLAN)) return null;
+  return (
+    <>
+      <button onClick={() => cart.addItem({ product_id: PLAN, quantity: 1 }).catch((e: Error) => setError(e.message))}>Add protection</button>
+      {error && <p>{error}</p>}
+    </>
+  );
+}
+```
+
+A component can ask the merchant for settings of each placement. It declares them in `config.settings`, each a `text`, `boolean` or `number` field with an `id` and, as it needs them, a `label`, a `description` and a `placeholder`. The editor shows each with one input: a text box, a switch or a number box. The component reads the values from `props.config.settings` by field id; a field the merchant leaves empty is missing there. The checkout sends the values to every shopper, so they are public. The platform refuses any other field type and any `ui` on push. The third type parameter of `ComponentProps` types the values:
+
+```tsx
+import type { CheckoutContext, ComponentProps } from '@swell/apps-sdk/components';
+
+export const config = {
+  targets: [{ id: 'checkout.*' }],
+  settings: [
+    { id: 'text', type: 'text', label: 'Banner text' },
+    { id: 'bold', type: 'boolean', label: 'Bold text' },
+  ],
+};
+
+export default function Banner(props: ComponentProps<never, CheckoutContext, { text?: string; bold?: boolean }>) {
+  const { text, bold } = props.config.settings;
+  return <p style={{ fontWeight: bold ? 600 : 400 }}>{text}</p>;
+}
+```
 
 ### Rendering components
 
@@ -299,15 +354,15 @@ badge.unmount();
 | Handle | Description |
 | --- | --- |
 | `ready` | Resolves when the component has mounted in its frame. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
-| `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
-| `update(input)` | Re-render with new `value`, `context`, `params`, `readonly`, `locale`, `theme` or `ui`. Updates made before the component list loads are kept |
+| `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`), `fetched` (a `props.fetch` request to the app's own origin other than `GET` and `HEAD` settled, once for those that settle close together: the app's backend may have changed your data) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
+| `update(input)` | Re-render with new `value`, `context`, `params`, `readonly`, `locale`, `theme`, `ui` or `config` (`{ settings }`, the placement's settings). Updates made before the component list loads are kept |
 | `emit(event, data)` | Waits for `ready`, then resolves with the last result other than `undefined` of the component's `on` handlers for the event, or rejects with the first error one throws |
 | `focus()` | Moves keyboard focus to the component's first control, for example when your form focuses its first invalid field. During overlay, to the component's modal |
 | `unmount()` | Removes the frame. Before the component list loads, it cancels the mount; `ready` and pending `emit` calls reject |
 
 Pass `ui: { config }` to `mount` with the config your page gives Swell UI (a plain, structured-cloneable object), and update it when it changes. Components that use the kit apply it in their frames; others ignore it.
 
-Pass `actions` to `mount` to offer host actions that components reach with `call(name, data)`. Payment components also get built-in `createIntent` and `getIntent`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
+Pass `actions` to `mount` to offer host actions. The actions `cart.<method>` reach a component as `props.cart.<method>(...)` once you offer every method of `CheckoutCartMethods`, and get the method's arguments as a list: `cart.updateItem` gets `[id, item]`. Components reach an action without a namespace only with the deprecated `call(name, data)`. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
 
 Props and event data must be structured-cloneable. Props that cannot be cloned fire `error`, and at mount they also reject `ready`; event data that cannot be cloned rejects that `emit` call.
 
@@ -335,11 +390,11 @@ methods.on('validity', (error) => { /* … */ });
 const results = await methods.emit('submit', { billing });
 ```
 
-The handle has `ready`, `components` (the mounted components), `on('validity' | 'error')`, `update` (context, params, readonly, locale, theme and ui; a place has no bound value), `emit`, `focus` and `unmount`. `emit` waits for `ready` and resolves with an array, one result per component that handled the event.
+The handle has `ready`, `components` (the mounted components), `on('validity' | 'fetched' | 'error')`, `update` (context, params, readonly, locale, theme and ui; a place has no bound value), `emit`, `focus` and `unmount`. `emit` waits for `ready` and resolves with an array, one result per component that handled the event.
 
 The platform returns every component of the store's active installed apps that declares the target; the host decides which of them to mount. `select` is called once for each of them before any frame is created, with its `name`, `app` (the app id), `targets` and `extension` (`id` and `type`), but not the app settings. It returns `true` for the components to mount; without `select` the place mounts all of them. A `select` that throws fails the place like a failed load: `ready` rejects, `error` fires, and no frames are created. `select` is fixed at mount; remount the place to change the method.
 
-Hosts cannot override the built-in payment actions: `createIntent` and `getIntent` win over `actions` of the same names.
+Hosts cannot override the built-in payment actions: `createIntent` and `getIntent` win over `actions` of the same names. An editor's preview mounts with `preview: true`, by name or by place: there both reject with `Payments run in the live checkout.` and reach no vault.
 
 ### Hosting storefront app blocks
 

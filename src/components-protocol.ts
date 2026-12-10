@@ -38,6 +38,8 @@ export interface WireProps {
   theme: 'light' | 'dark';
   // Optional: a host before the UI kit sends none
   ui?: { config?: object };
+  // Optional: a host without placement settings, or before them, sends none
+  config?: { settings: Record<string, unknown> };
 }
 
 /** The properties of the host's text that a frame's body takes, as an element in the host's page would inherit them. */
@@ -80,6 +82,9 @@ export type FrameMessage =
   | { type: 'placed' }
   | { type: 'result'; call: number; result?: unknown; error?: string }
   | { type: 'call'; call: number; name: string; data: unknown }
+  // A `props.fetch` request other than GET and HEAD settled, the last of those that settled close together: the app's
+  // backend may have changed the host's data
+  | { type: 'fetched' }
   | { type: 'error'; message: string };
 
 interface Envelope {
