@@ -1,4 +1,4 @@
-import type { SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentContext } from '@swell/app-types/index.js';
+import type { SwellCheckoutCartMethods, SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentContext } from '@swell/app-types/index.js';
 
 /** Props every app component receives. Places differ only in what they put into them. */
 export interface ComponentProps<TValue = unknown, TContext = Record<string, unknown>, TSettings = Record<string, unknown>> {
@@ -49,7 +49,7 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
   call<T = unknown>(name: string, data?: unknown): Promise<T>;
 }
 
-/** Props of a component the merchant placed in the checkout. */
+/** Props of a component the merchant placed in the checkout, and of a shipping extension's component inside its delivery option. */
 export interface CheckoutComponentProps<TValue = unknown, TSettings = Record<string, unknown>>
   extends ComponentProps<TValue, SwellCheckoutContext, TSettings>, SwellCheckoutComponentProps {}
 
@@ -58,6 +58,8 @@ export interface PaymentComponentProps<TValue = unknown, TCart extends object = 
   extends ComponentProps<TValue, SwellPaymentContext<TCart>, TSettings> {
   /** The payment intents of the method, through the Swell vault. */
   readonly payment: ComponentPayment;
+  /** Changes the cart on the checkout steps. While the method's payment runs, a call rejects at once. */
+  readonly cart?: SwellCheckoutCartMethods;
 }
 
 /** The host's payment actions, each resolving with the vault's answer or rejecting with its error. */
