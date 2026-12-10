@@ -233,14 +233,15 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     showTheme(props.theme);
   };
 
-  // At least 1px, so a modal opened from an empty component has an area: in a frame without height a modal has
-  // none either, and overlay could not tell it from an empty fixed container
+  // At least 1px, as a host sets the frame to the height it gets, so a modal opened from an empty component has an
+  // area: in a frame without height a modal has none either, and overlay could not tell it from an empty fixed
+  // container. `empty` tells the host the component renders nothing.
   const reportHeight = () => {
     if (overlay) return;
-    const height = Math.max(1, Math.ceil(target.getBoundingClientRect().height));
+    const height = Math.ceil(target.getBoundingClientRect().height);
     if (height !== lastHeight) {
       lastHeight = height;
-      post({ type: 'resize', height });
+      post({ type: 'resize', height: Math.max(1, height), empty: height === 0 });
     }
   };
 

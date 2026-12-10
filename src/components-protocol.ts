@@ -77,7 +77,8 @@ export type FrameMessage =
   | { type: 'ready' }
   | { type: 'change'; value: unknown }
   | { type: 'validity'; error: string | null }
-  | { type: 'resize'; height: number }
+  // empty: the component renders nothing, and `height` is the frame's least, 1px; an older frame runtime sends none
+  | { type: 'resize'; height: number; empty?: boolean }
   | { type: 'overlay'; on: boolean }
   | { type: 'placed' }
   | { type: 'result'; call: number; result?: unknown; error?: string }
