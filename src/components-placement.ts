@@ -2,8 +2,11 @@ import type { Clip, Rect } from './components-protocol.js';
 
 export interface PlacedFrame {
   readonly iframe: HTMLIFrameElement;
-  /** Sizes the placeholder, which the iframe fills, to the component's height. */
-  setHeight(height: number): void;
+  /**
+   * Sizes the placeholder, which the iframe fills, to the component's height, at least 1px so that a modal opened from
+   * an empty component has an area, and marks it `data-empty` while the component renders nothing.
+   */
+  setHeight(height: number, empty?: boolean): void;
   /** The placeholder position, with the edges past which the page hides the component. */
   place(): Rect;
   /** Covers the viewport while the component shows a modal or an open popover. Returns the placeholder position. */
@@ -182,8 +185,9 @@ export function placeFrame(placeholder: HTMLElement, src: string, title: string,
 
   return {
     iframe,
-    setHeight(height) {
-      placeholder.style.height = `${height}px`;
+    setHeight(height, empty = false) {
+      placeholder.style.height = `${Math.max(1, height)}px`;
+      placeholder.toggleAttribute('data-empty', empty);
     },
     place,
     setOverlay(on) {
@@ -210,6 +214,7 @@ export function placeFrame(placeholder: HTMLElement, src: string, title: string,
       release();
       iframe.remove();
       placeholder.style.height = '';
+      placeholder.removeAttribute('data-empty');
     },
   };
 }

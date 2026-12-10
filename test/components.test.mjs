@@ -279,6 +279,24 @@ test('frame messages resolve ready and drive change, validity, fetched, resize a
   assert.equal(win.document.documentElement.style.overflow, 'auto');
 });
 
+test('the placeholder is marked data-empty while the component renders nothing, and keeps the frame 1px high', async (t) => {
+  const { placeholder, handle, receive } = embed(t);
+  receive({ type: 'hello' });
+  await tick();
+  const sizes = [];
+  for (const message of [{ height: 1, empty: true }, { height: 48, empty: false }, { height: 1, empty: true }, { height: 0 }, { height: 1 }]) {
+    receive({ type: 'resize', ...message });
+    await tick();
+    sizes.push([placeholder.style.height, placeholder.hasAttribute('data-empty')]);
+  }
+  // The last two are a frame runtime that sends no `empty`, and a 0 that still leaves the frame its pixel
+  assert.deepEqual(sizes, [['1px', true], ['48px', false], ['1px', true], ['1px', false], ['1px', false]]);
+  receive({ type: 'resize', height: 1, empty: true });
+  await tick();
+  handle.unmount();
+  assert.equal(placeholder.hasAttribute('data-empty'), false);
+});
+
 test('a frame that takes its place first is covered only after it says `placed`', async (t) => {
   const { win, iframe, sent, receive } = embed(t);
   const types = () => sent.map(({ message }) => message.type);
@@ -1778,11 +1796,22 @@ test('a fixed element without area does not switch overlay on, even in a frame t
   assert.equal(win.document.documentElement.style.overflow, '');
 });
 
-test('an empty component reports a 1px height, so a modal it opens has an area', async (t) => {
+test('a component reports its height, and one that renders nothing reports it is empty at 1px', async (t) => {
+  const resizes = posted => posted.filter(({ message }) => message.type === 'resize').map(({ message }) => [message.height, message.empty]);
+  const full = startFrame(t, { module: { mount(root) { root.getBoundingClientRect = () => ({ height: 47.2 }); }, update() {}, unmount() {} } });
+  full.send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.deepEqual(resizes(full.posted), [[48, false]]);
+  const empty = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
+  empty.send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  assert.deepEqual(resizes(empty.posted), [[1, true]]);
+});
+
+test('an empty component keeps a 1px frame, so a modal it opens has an area', async (t) => {
   const { win, send, posted } = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
   send({ type: 'init', props: HOST_PROPS, token: null });
   await tick();
-  assert.deepEqual(posted.filter(({ message }) => message.type === 'resize').map(({ message }) => message.height), [1]);
   win.happyDOM.setViewport({ width: 1024, height: 1 });
   const modal = win.document.createElement('div');
   modal.style.position = 'fixed';

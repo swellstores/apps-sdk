@@ -331,7 +331,7 @@ export function embedComponent<TValue = unknown, TContext = Record<string, unkno
         notify('fetched', undefined);
         return;
       case 'resize':
-        if (Number.isFinite(message.height)) placed.setHeight(Math.max(0, Math.ceil(message.height)));
+        if (Number.isFinite(message.height)) placed.setHeight(Math.ceil(message.height), message.empty === true);
         return;
       case 'overlay': {
         const on = message.on === true;

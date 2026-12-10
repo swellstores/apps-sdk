@@ -503,7 +503,10 @@ async function emptyOverlayCase() {
   await attempt(async () => {
     const page = await openFocusPage('slots=Empty');
     try {
-      assert.equal(await page.evaluate(() => document.querySelector('#slots > div').getBoundingClientRect().height), 1);
+      assert.deepEqual(await page.evaluate(() => {
+        const slot = document.querySelector('#slots > div');
+        return [slot.getBoundingClientRect().height, slot.hasAttribute('data-empty')];
+      }), [1, true]);
       const paid = page.evaluate(() => handles[0].emit('submit'));
       await page.waitForFunction(() => document.querySelector('iframe').matches(':popover-open'));
       const frame = page.frames().find(item => item.url().startsWith(frameOrigin));
