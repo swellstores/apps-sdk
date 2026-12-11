@@ -394,7 +394,7 @@ The handle has `ready`, `components` (the mounted components), `on('validity' | 
 
 The platform returns every component of the store's active installed apps that declares the target; the host decides which of them to mount. `select` is called once for each of them before any frame is created, with its `name`, `app` (the app id), `targets` and `extension` (`id` and `type`), but not the app settings. It returns `true` for the components to mount; without `select` the place mounts all of them. A `select` that throws fails the place like a failed load: `ready` rejects, `error` fires, and no frames are created. `select` is fixed at mount; remount the place to change the method.
 
-Hosts cannot override the built-in payment actions: `createIntent` and `getIntent` win over `actions` of the same names. An editor's preview mounts with `preview: true`, by name or by place: there both reject with `Payments run in the live checkout.` and reach no vault.
+Hosts cannot override the built-in payment actions: `createIntent` and `getIntent` win over `actions` of the same names.
 
 ### Hosting storefront app blocks
 
