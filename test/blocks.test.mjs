@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
 import { BLOCK_LIMITS, appFrontendOrigin, blockAllowedOn, blockPlacedAs, blockCspSources, hasScriptBlocks, isComponentBlock, readAppBlocks, readInstalledBlocks, startBlockRegistry } from '../dist/blocks.js';
 import { startComponentBlocks } from '../dist/components-blocks.js';
+import { wrap, unwrap } from '../dist/components-protocol.js';
 
 const STORE = 'swell-apps';
 const INSTALL = '6af7ca9ff010af00114f411d';
@@ -362,4 +363,44 @@ test('startComponentBlocks frames each component block with its props, the store
   win.document.querySelector('[data-app-block="block_demo/card"]').remove();
   await flush();
   assert.equal(win.document.querySelectorAll('iframe').length, 0);
+});
+
+test('startComponentBlocks passes each block its page as context.page, from the option or a function of the element', async (t) => {
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ settings: {}, components: [{ name: 'Card', src: `${ORIGIN}/.swell/components/Card?v=1` }] });
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const product = { type: 'product', id: '6af7ca9ff010af00114f4200' };
+  const contextOf = async (win) => {
+    const pages = [];
+    for (const iframe of win.document.querySelectorAll('iframe')) {
+      const channel = new URL(iframe.src).searchParams.get('channel');
+      const sent = [];
+      const frameWindow = { postMessage(data) { sent.push(unwrap(structuredClone(data), channel)); } };
+      Object.defineProperty(iframe, 'contentWindow', { value: frameWindow, configurable: true });
+      win.dispatchEvent(new win.MessageEvent('message', { data: wrap(channel, { type: 'hello' }), origin: ORIGIN, source: frameWindow }));
+      await flush();
+      pages.push(sent[0].props.context.page);
+    }
+    return pages;
+  };
+  const start = (win, page) => t.after(startComponentBlocks({
+    storeId: STORE, publicKey: 'host', url: 'https://shop.test/__site/components', getToken: async () => ({ token: 't', expires: Date.now() / 1000 + 600 }),
+    blocks: { 'block_demo/card': { component: 'Card', title: 'Demo card' } }, storefront: STOREFRONT, document: win.document, ...(page ? { page } : {}),
+  }));
+
+  const card = block('{}', 'block_demo/card');
+  const win = page(t, `${card}<aside data-drawer>${card}</aside>`);
+  start(win, (el) => (el.closest('[data-drawer]') ? { type: 'cart' } : product));
+  await flush();
+  assert.deepEqual(await contextOf(win), [product, { type: 'cart' }]);
+
+  const plain = page(t, card);
+  start(plain, product);
+  await flush();
+  assert.deepEqual(await contextOf(plain), [product]);
+
+  const none = page(t, card);
+  start(none);
+  await flush();
+  assert.deepEqual(await contextOf(none), [undefined], 'no page option: no page in the context');
 });
