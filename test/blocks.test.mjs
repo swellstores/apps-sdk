@@ -106,6 +106,10 @@ test('readAppBlocks refuses each broken rule, naming where', () => {
   assert.equal(picker({ id: 'r', type: 'records', label: 'R' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
   assert.equal(picker({ id: 'r', type: 'records', label: 'R', collection: 'apps/other/x' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
   assert.equal(picker({ id: 'r', type: 'record', label: 'R', collection: 'accounts' }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`);
+  // Swell answers apps/<app>/<name> with the store's own records for these too
+  for (const name of ['events', 'notifications', 'settings', 'webhooks', 'pages', 'blogs']) {
+    assert.equal(picker({ id: 'r', type: 'records', label: 'R', collection: name }), `x (demo).blocks[0] (b).props[0] (r).collection ${own}`, name);
+  }
   assert.equal(picker({ id: 'p', type: 'products', label: 'P', collection: 'x' }), `x (demo).blocks[0] (b).props[0] (p).collection ${own}`);
   assert.equal(picker({ id: 'p', type: 'products', label: 'P', max: 51 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);
   assert.equal(picker({ id: 'p', type: 'product', label: 'P', max: 2 }), `x (demo).blocks[0] (b).props[0] (p).${most}`);

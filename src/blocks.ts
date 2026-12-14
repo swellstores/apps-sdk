@@ -147,8 +147,10 @@ const PAGE_FROM = new Set(['app', 'store']);
 const PICKER_TYPES = new Set(['product', 'products', 'category', 'categories', 'record', 'records']);
 const LIST_PICKER_TYPES = new Set(['products', 'categories', 'records']);
 const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
-// The store's standard models: Swell answers apps/<app>/<name> with one of these when the app has no collection of that name
-const STANDARD_COLLECTIONS = new Set(['accounts', 'adsignals', 'attributes', 'carts', 'categories', 'contacts', 'content', 'coupons', 'credits', 'giftcards', 'invoices', 'orders', 'payments', 'products', 'promotions', 'purchaselinks', 'redirects', 'reportslices', 'returns', 'shipments', 'smsmessages', 'subscriptions', 'visitors']);
+// The store's own models: Swell answers apps/<app>/<name> with one of these when the app has no collection of that name.
+// The platform's list (schema-api-server api/admin/features/apps/storefront-embeds.js): the com API's models, the reserved
+// models (events, notifications, settings) and the legacy com models still deployed (blogs, downloads, pages, webhooks)
+const STANDARD_COLLECTIONS = new Set(['accounts', 'adsignals', 'async', 'attributes', 'base', 'blogs', 'carts', 'categories', 'contacts', 'content', 'coupons', 'credits', 'downloads', 'events', 'giftcards', 'invoices', 'notifications', 'orders', 'pages', 'payments', 'products', 'promotions', 'purchaselinks', 'redirects', 'reportslices', 'returns', 'settings', 'shipments', 'smsmessages', 'subscriptions', 'visitors', 'webhooks']);
 const PROP_ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const ICON_RE = /^[a-z0-9-]{1,40}$/;
 const FRONTEND_LINK = 'frontend://';
