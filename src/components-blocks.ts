@@ -1,8 +1,9 @@
 // The host of `component` storefront app blocks (the app block standard v1, 4.5): each block's App Component mounts in
 // a frame on its app's installation origin, now and whenever its element is added (a cart drawer), with the block's
-// props as params and the storefront and theme tokens as context; it unmounts when the element leaves the page, and
+// props as params and the storefront, theme tokens and page as context; it unmounts when the element leaves the page, and
 // mounts again when its props change. The fallback stays until the frame is ready, then the host hides it.
 import { createComponents } from './components-client.js';
+import type { BlockPageContext } from './blocks.js';
 import type { ComponentHandle } from './components-host.js';
 import type { ComponentToken } from './components-types.js';
 
@@ -21,6 +22,12 @@ export interface ComponentBlocksOptions {
   blocks: Readonly<Record<string, { component: string; title: string }>>;
   /** `context.storefront`, as `script` blocks get it. */
   storefront: Readonly<Record<string, unknown>>;
+  /**
+   * `context.page`, as `script` blocks get it: the page type and, on a product, category, content page or blog post
+   * page, its record's id. A function of the mount element tells a cart drawer's blocks apart (`{ type: 'cart' }`).
+   * Components get no `page` when it's absent or the function returns undefined.
+   */
+  page?: BlockPageContext | ((element: Element) => BlockPageContext | undefined);
   /** The mount element's id attribute (default `data-app-block`). */
   attribute?: string;
   /** Set on a mount element once its frame is ready (default `data-app-frame-ready`): hide the fallback with it. */
@@ -78,6 +85,7 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
       return;
     }
     if (!params || typeof params !== 'object' || Array.isArray(params)) return;
+    const page = typeof options.page === 'function' ? options.page(el) : options.page;
     const frame = doc.createElement('div');
     frame.className = frameClass;
     el.append(frame);
@@ -86,7 +94,7 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
       component: block.component,
       title: block.title,
       params: params as Record<string, unknown>,
-      context: { storefront: options.storefront, tokens: tokens(el) },
+      context: { storefront: options.storefront, tokens: tokens(el), ...(page ? { page } : {}) },
     });
     const entry = { props: raw, handle, frame };
     mounted.set(el, entry);
