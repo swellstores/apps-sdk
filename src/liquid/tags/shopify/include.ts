@@ -1,6 +1,6 @@
 import { assert, evalToken, IncludeTag as LiquidIncludeTag } from 'liquidjs';
 
-import { renderFilePath } from '../render';
+import { renderFilePath, renderMissingComponent } from '../render';
 
 import type { LiquidSwell } from '../..';
 import type { TagClass } from 'liquidjs/dist/template';
@@ -43,7 +43,11 @@ export default function bind(liquidSwell: LiquidSwell): TagClass {
       const output = yield liquidSwell
         .getComponentPath(filepath)
         .then((path) => liquidSwell.getThemeConfig(path))
-        .then((themeConfig) => liquidSwell.renderTemplate(themeConfig, ctx));
+        .then((themeConfig) =>
+          themeConfig
+            ? liquidSwell.renderTemplate(themeConfig, ctx)
+            : renderMissingComponent(liquidSwell, filepath),
+        );
 
       emitter.write(output);
 

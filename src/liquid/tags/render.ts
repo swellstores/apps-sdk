@@ -1,6 +1,7 @@
-import { assign } from 'lodash-es';
+import { assign, escape } from 'lodash-es';
 import { assert, evalToken, RenderTag as LiquidRenderTag } from 'liquidjs';
 
+import { logger } from '../../utils/logger';
 import { ForloopDrop, resolveEnumerable } from '../utils';
 
 import type { LiquidSwell } from '..';
@@ -47,6 +48,13 @@ export default function bind(liquidSwell: LiquidSwell): TagClass {
       const configPath = (yield liquidSwell.getComponentPath(
         filename,
       )) as string;
+
+      // A file the theme lacks, such as a snippet an older install doesn't
+      // have, is an error in its place, not the end of the page
+      if (!(yield liquidSwell.getThemeConfig(configPath))) {
+        emitter.write(renderMissingComponent(liquidSwell, filename));
+        return;
+      }
 
       const childCtx = ctx.spawn();
       const scope = childCtx.bottom() as Record<string, unknown>;
@@ -108,6 +116,34 @@ export default function bind(liquidSwell: LiquidSwell): TagClass {
       }
     }
   };
+}
+
+/**
+ * What `{% render %}` and `{% include %}` output for a component the theme
+ * doesn't have: the error, shown in place in the editor, and a comment on a
+ * live storefront, so the rest of the page still renders.
+ */
+export function renderMissingComponent(
+  liquidSwell: LiquidSwell,
+  name: string,
+): string {
+  const { shopifyCompatibility } = liquidSwell.theme;
+  const filePath = `${
+    shopifyCompatibility
+      ? shopifyCompatibility.getThemeFilePath('components', name)
+      : `${liquidSwell.componentsDir}/${name}`
+  }.${liquidSwell.extName}`;
+
+  const message = `Liquid error: theme file not found: ${filePath}`;
+
+  logger.warn(`[SDK] ${message}`);
+
+  if (liquidSwell.isEditor) {
+    return `<div class="swell-liquid-error" style="margin:8px;padding:8px 12px;border:1px solid #d32f2f;border-radius:4px;background:#fdecea;color:#b71c1c;font:13px/1.4 sans-serif">${escape(message)}</div>`;
+  }
+
+  // `--` would end the comment early
+  return `<!-- ${message.replace(/--/g, '- -')} -->`;
 }
 
 export function* renderFilePath(
