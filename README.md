@@ -157,7 +157,23 @@ import swell from 'swell-js';
 swell.init(config.storeId, config.publicKey, config);
 ```
 
-Send only this public config to the browser; the request context contains server credentials.
+Keep the request context on the server. It contains credentials.
+
+### Storefront cart count
+
+With `storefront.context` set to `"summary"` in `swell.json`, a storefront page can render the cart count without calling `cart.get()`. Pass the same object returned by `verifySwellContext` to both helpers.
+
+```ts
+import { getStorefrontCartSeed, getStorefrontCartSummary } from '@swell/apps-sdk';
+
+const cart = getStorefrontCartSummary(context);
+const count = cart === null ? 0 : cart?.item_quantity;
+const initialCart = getStorefrontCartSeed(context);
+```
+
+A verified summary contains `id` and `item_quantity`. A value of `null` means the shopper has no cart. If the gateway omitted the summary or the SDK could not verify it, both helpers return `undefined`. Show the cart link without a count in that case.
+
+For a version of swell-js that accepts `initialCart`, send the seed alongside the public config in the same shopper’s response. Set `Cache-Control: private, no-store` on that HTML or JSON.
 
 ### Store users
 
