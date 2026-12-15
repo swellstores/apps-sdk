@@ -155,6 +155,31 @@ test('readAppBlocks keeps record pickers: a list picker\'s max (10 when unset), 
   ]);
 });
 
+test('readAppBlocks keeps localized: false on a text or textarea prop, and refuses it elsewhere', () => {
+  const read = (props) => readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', props }] }, { at: 'x' });
+  const r = read([
+    { id: 'code', type: 'text', label: 'Code', localized: false },
+    { id: 'terms', type: 'textarea', label: 'Terms', localized: false },
+    { id: 'title', type: 'text', label: 'Title', localized: true },
+  ]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.app.blocks[0].props, [
+    { id: 'code', type: 'text', label: 'Code', localized: false },
+    { id: 'terms', type: 'textarea', label: 'Terms', localized: false },
+    { id: 'title', type: 'text', label: 'Title' },
+  ]);
+  const problem = (prop) => {
+    const r = read([{ id: 'p', type: 'text', label: 'P', ...prop }]);
+    assert.equal(r.ok, false);
+    return r.problem.replace('x (demo).blocks[0] (b).props[0] ', '');
+  };
+  const why = '(p).localized must be false (or true, the default), of a text or textarea prop only';
+  assert.equal(problem({ localized: 'no' }), why);
+  assert.equal(problem({ type: 'url', localized: false }), why);
+  assert.equal(problem({ type: 'page', localized: false }), why);
+  assert.equal(problem({ type: 'products', localized: false }), why);
+});
+
 test('readAppBlocks keeps page props: from the app or the store (store when unset), no default', () => {
   const read = (props) => readAppBlocks({ app: 'demo', name: 'Demo', script: 'https://demo.test/embed.js', blocks: [{ id: 'b', label: 'B', props }] }, { at: 'x' });
   const r = read([

@@ -33,6 +33,8 @@ export interface BlockProp {
   collection?: string;
   /** A page prop's pages (default store). It has no default: unset, the block uses its own page. */
   from?: BlockPageFrom;
+  /** false: a text or textarea value that is the same in every language, so merchants don't translate it. */
+  localized?: false;
 }
 
 /**
@@ -141,7 +143,7 @@ const SAMPLE_FILE_RE = /^frontend:\/\/[A-Za-z0-9._~/-]{1,200}\.(?:png|webp|jpe?g
 const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
 const SECTION_TYPE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection', 'from']);
+const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection', 'from', 'localized']);
 const PROP_TYPES = new Set(['text', 'textarea', 'url', 'number', 'boolean', 'select', 'page']);
 const PAGE_FROM = new Set(['app', 'store']);
 const PICKER_TYPES = new Set(['product', 'products', 'category', 'categories', 'record', 'records']);
@@ -206,7 +208,7 @@ function pickerOf(v: Record<string, unknown>, id: string, type: BlockPickerType,
 }
 
 function propOf(v: unknown): BlockProp | string {
-  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?, collection?, from?}';
+  if (!isObj(v) || Object.keys(v).some((k) => !PROP_KEYS.has(k))) return 'must be {id, type, label, description?, default?, options?, min?, max?, collection?, from?, localized?}';
   const { id, type, min, max, default: d } = v;
   if (typeof id !== 'string' || !PROP_ID_RE.test(id)) return 'id must match [A-Za-z][A-Za-z0-9_]{0,39}';
   if (typeof type !== 'string' || (!PROP_TYPES.has(type) && !PICKER_TYPES.has(type))) return `(${id}).type must be text, textarea, url, number, boolean, select, page, product, products, category, categories, record or records`;
@@ -215,6 +217,10 @@ function propOf(v: unknown): BlockProp | string {
   const description = v.description === undefined ? undefined : text(v.description, BLOCK_LIMITS.description);
   if (description === null) return `(${id}).description must be text of 1 to ${BLOCK_LIMITS.description} characters`;
   if (v.from !== undefined && (type !== 'page' || !PAGE_FROM.has(v.from as string))) return `(${id}).from must be app or store, of a page prop only`;
+  // false: a text or textarea value that is the same in every language (true, the default, may be stated)
+  if (v.localized !== undefined && ((type !== 'text' && type !== 'textarea') || typeof v.localized !== 'boolean')) {
+    return `(${id}).localized must be false (or true, the default), of a text or textarea prop only`;
+  }
   if (PICKER_TYPES.has(type)) return pickerOf(v, id, type as BlockPickerType, label, description);
   if (v.collection !== undefined) return `(${id}).collection is a record or records prop's`;
   const num = (x: unknown) => x === undefined || (typeof x === 'number' && Number.isFinite(x));
@@ -245,6 +251,7 @@ function propOf(v: unknown): BlockProp | string {
     id, type: type as BlockPropType, label, ...(description ? { description } : {}), ...(d !== undefined ? { default: d as string | number | boolean } : {}),
     ...(options ? { options } : {}), ...(min !== undefined ? { min: min as number } : {}), ...(max !== undefined ? { max: max as number } : {}),
     ...(type === 'page' ? { from: (v.from as BlockPageFrom | undefined) ?? 'store' } : {}),
+    ...(v.localized === false ? { localized: false as const } : {}),
   };
 }
 
