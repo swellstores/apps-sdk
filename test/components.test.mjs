@@ -1771,6 +1771,14 @@ test('a component reports its height, and one that renders nothing reports it is
   assert.deepEqual(resizes(empty.posted), [[1, true]]);
 });
 
+test('a frame reports its first height before ready, so the host knows at ready whether the component is empty', async (t) => {
+  const { send, posted } = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  const sent = posted.map(({ message }) => message).filter(({ type }) => type === 'resize' || type === 'ready');
+  assert.deepEqual(sent.map(({ type, empty }) => [type, empty]), [['resize', true], ['ready', undefined]]);
+});
+
 test('an empty component keeps a 1px frame, so a modal it opens has an area', async (t) => {
   const { win, send, posted } = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
   send({ type: 'init', props: HOST_PROPS, token: null });

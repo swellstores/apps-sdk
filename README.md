@@ -355,7 +355,7 @@ The `context` you pass to `mount` and `update` leaves out `domain`, and its type
 
 | Handle | Description |
 | --- | --- |
-| `ready` | Resolves when the component has mounted in its frame. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
+| `ready` | Resolves when the component has mounted in its frame, with the target's height and `data-empty` already set from its first render. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
 | `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`), `fetched` (a `props.fetch` request to the app's own origin other than `GET` and `HEAD` settled, once for those that settle close together: the app's backend may have changed your data) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
 | `update(input)` | Re-render with new `value`, `context`, `params`, `readonly`, `locale`, `theme`, `ui` or `config` (`{ settings }`, the placement's settings). Updates made before the component list loads are kept |
 | `emit(event, data)` | Waits for `ready`, then resolves with the last result other than `undefined` of the component's `on` handlers for the event, or rejects with the first error one throws |

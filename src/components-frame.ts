@@ -455,8 +455,9 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     await loaded.mount(target, componentProps());
     module = loaded;
     if (props !== mountedProps) await loaded.update(target, componentProps());
-    post({ type: 'ready' });
+    // The height first, so at ready the host's height and data-empty show the first render
     reportHeight();
+    post({ type: 'ready' });
     if (uiError) post({ type: 'error', message: `Swell UI failed to load: ${errorMessage(uiError)}` });
   }
 
