@@ -608,7 +608,7 @@ function paymentMetadata() {
   return { settings: { card: { key_id: 'rzp_test' } }, components: [{ name: 'Razorpay', src: `${FRAME}/.swell/components/Razorpay?v=1`, extension: { id: 'card', type: 'payment' }, gateway: 'app_a1_card' }] };
 }
 
-test('a payment component mounted by name gets the intent actions with the cart account', async (t) => {
+test('a payment component mounted by name gets the intent actions with the cart and its account', async (t) => {
   const vault = [];
   globalThis.fetch = async (url) => {
     if (String(url).includes('/intent')) { vault.push(new URL(url)); return Response.json({ $status: 200, $data: { id: 'order_1' } }); }
@@ -618,18 +618,19 @@ test('a payment component mounted by name gets the intent actions with the cart 
   const win = hostWindow(t);
   const slot = win.document.body.appendChild(win.document.createElement('div'));
   const handle = createComponents({ storeId: 'store', publicKey: 'pk', vaultUrl: 'https://vault.test' })
-    .mount(slot, { app: 'razorpay', component: 'Razorpay', context: { cart: { account_id: 'acc_1' } } });
+    .mount(slot, { app: 'razorpay', component: 'Razorpay', context: { cart: { id: 'cart_1', account_id: 'acc_1' } } });
   t.after(() => handle.unmount());
   await flush();
   const { sent, receive } = attachFrame(win);
   receive({ type: 'hello' });
   await tick();
   assert.deepEqual(sent[0].message.actions.sort(), ['createIntent', 'getIntent']);
-  handle.update({ context: { cart: { account_id: 'acc_2' } } });
+  handle.update({ context: { cart: { id: 'cart_2', account_id: 'acc_2' } } });
   receive({ type: 'call', call: 1, name: 'createIntent', data: { amount: 5 } });
   await flush();
   assert.equal(vault[0].searchParams.get('$data[gateway]'), 'app_a1_card');
   assert.equal(vault[0].searchParams.get('$data[account_id]'), 'acc_2');
+  assert.equal(vault[0].searchParams.get('$data[cart_id]'), 'cart_2');
   assert.deepEqual(sent.at(-1).message.result, { id: 'order_1' });
 });
 
@@ -2115,6 +2116,19 @@ test('payment actions without a cart account omit account_id', async (t) => {
   t.after(() => { globalThis.fetch = nativeFetch; });
   await paymentActions({ vaultUrl: 'https://vault.test', publicKey: 'pk', gateway: 'g', accountId: () => undefined }).createIntent({});
   assert.equal(requests[0].searchParams.has('$data[account_id]'), false);
+});
+
+test('payment actions send the current cart, so the vault uses the payment account of its market', async (t) => {
+  const requests = [];
+  globalThis.fetch = async (url) => { requests.push(new URL(url)); return Response.json({ $status: 200, $data: {} }); };
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  let cartId = 'cart_1';
+  const actions = paymentActions({ vaultUrl: 'https://vault.test', publicKey: 'pk', gateway: 'g', accountId: () => undefined, cartId: () => cartId });
+  await actions.createIntent({});
+  cartId = undefined;
+  await actions.getIntent({});
+  assert.equal(requests[0].searchParams.get('$data[cart_id]'), 'cart_1');
+  assert.equal(requests[1].searchParams.has('$data[cart_id]'), false);
 });
 
 test('payment actions reject with the vault error', async (t) => {
