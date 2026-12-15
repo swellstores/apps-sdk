@@ -48,7 +48,7 @@ assert.deepEqual(Object.keys(components).sort(), ['BLOCK_TOKENS', 'createCompone
 const blocks = require('@swell/apps-sdk/blocks');
 assert.deepEqual(Object.keys(blocks).sort(), ['BLOCK_LIMITS', 'BLOCK_PAGES', 'BLOCK_PLACEMENTS', 'appFrontendOrigin', 'blockAllowedOn', 'blockCspSources', 'blockPlacedAs', 'hasScriptBlocks', 'isComponentBlock', 'readAppBlocks', 'readInstalledBlocks', 'startBlockRegistry']);
 assert.equal(typeof components.createComponents, 'function');
-assert.deepEqual(Object.keys(root).sort(), ['SwellBackendAPI', 'SwellError', 'getStorefrontConfig', 'isStorefrontRequest', 'requireStoreUser', 'verifySwellContext', 'verifySwellWebhook'].sort());
+assert.deepEqual(Object.keys(root).sort(), ['SwellBackendAPI', 'SwellError', 'getStorefrontCartSeed', 'getStorefrontCartSummary', 'getStorefrontConfig', 'isStorefrontRequest', 'requireStoreUser', 'verifySwellContext', 'verifySwellWebhook'].sort());
 assert.deepEqual(Object.keys(storefront), ['createStorefrontClient']);
 assert.equal(typeof storefront.createStorefrontClient, 'function');
 assert.throws(() => require('@swell/apps-sdk/functions'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
