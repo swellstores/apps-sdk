@@ -980,7 +980,7 @@ test('frame says hello, mounts the bundle with host props and reports ready', as
   assert.deepEqual(imported, ['https://cdn.test/picker.js']);
   const [[name, props]] = calls;
   assert.equal(name, 'mount');
-  assert.deepEqual([props.value, props.context, props.params, props.settings, props.locale, props.readonly], ['red', { id: 'r1' }, { max: 3 }, { theme: 'dark' }, 'en', false]);
+  assert.deepEqual([props.value, props.context, props.params, props.settings, props.locale, props.readonly], ['red', { id: 'r1', domain: 'store.swell.test' }, { max: 3 }, { theme: 'dark' }, 'en', false]);
   assert.equal(root().textContent, 'red');
   // happy-dom may or may not fire ResizeObserver on observe(), so check the set, not the order.
   assert.equal(types()[0], 'hello');
@@ -1239,7 +1239,7 @@ test('setValue re-renders the component with its own value before the host answe
   calls[0][1].setValue('blue');
   await tick();
   const [name, props] = calls.at(-1);
-  assert.deepEqual([name, props.value, props.context], ['update', 'blue', { id: 'r1' }]);
+  assert.deepEqual([name, props.value, props.context], ['update', 'blue', { id: 'r1', domain: 'store.swell.test' }]);
   assert.equal(root().textContent, 'blue');
   assert.deepEqual(posted.filter(({ message }) => message.type === 'change').map(({ message }) => message.value), ['blue']);
   // A value the host sends later, for example after rejecting this one, wins
@@ -1269,11 +1269,22 @@ test('updates re-render with merged props and a repeated init does not mount twi
   await tick();
   send({ type: 'update', props: { value: 'green', readonly: true } });
   await tick();
-  assert.deepEqual([calls[1][0], calls[1][1].value, calls[1][1].readonly, calls[1][1].context], ['update', 'green', true, { id: 'r1' }]);
+  assert.deepEqual([calls[1][0], calls[1][1].value, calls[1][1].readonly, calls[1][1].context], ['update', 'green', true, { id: 'r1', domain: 'store.swell.test' }]);
   assert.equal(root().textContent, 'green');
   send({ type: 'init', props: { ...HOST_PROPS, value: 'again' }, token: null });
   await tick();
   assert.deepEqual(calls.map(([name]) => name), ['mount', 'update', 'update']);
+});
+
+test("the component's context carries the host page's hostname, without its port, on every render", async (t) => {
+  const origin = 'https://shop.example.com:8443';
+  const { calls, send } = startFrame(t, { search: `v=abc&parent=${encodeURIComponent(origin)}&channel=c1` });
+  send({ type: 'init', props: HOST_PROPS, token: null }, { origin });
+  await tick();
+  assert.deepEqual(calls[0][1].context, { id: 'r1', domain: 'shop.example.com' });
+  send({ type: 'update', props: { context: { id: 'r2', domain: 'other.test' } } }, { origin });
+  await tick();
+  assert.deepEqual(calls.at(-1)[1].context, { id: 'r2', domain: 'shop.example.com' });
 });
 
 test('host events run every handler in order and answer with the last result or the first error', async (t) => {
