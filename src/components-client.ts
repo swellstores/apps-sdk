@@ -142,6 +142,7 @@ export function createComponents(options: ComponentsOptions): Components {
         publicKey: options.publicKey,
         gateway: meta.gateway,
         accountId: () => (current.context as { cart?: { account_id?: string } } | undefined)?.cart?.account_id,
+        cartId: () => (current.context as { cart?: { id?: string } } | undefined)?.cart?.id,
       })
       : {};
     const handle = embedComponent<TValue, TContext>(placeholder, {

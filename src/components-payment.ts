@@ -7,6 +7,8 @@ export interface PaymentActionsOptions {
   gateway: string;
   /** The current cart's account, read at call time */
   accountId: () => string | undefined;
+  /** The current cart, read at call time: the vault charges through the payment account of the cart's market */
+  cartId?: () => string | undefined;
 }
 
 interface VaultAnswer { $error?: string; $status?: number; $data?: { errors?: Record<string, { message?: string }> } }
@@ -23,7 +25,8 @@ function serialize(key: string, value: unknown, out: string[]) {
 
 async function vaultRequest(options: PaymentActionsOptions, method: 'get' | 'post', intent: unknown): Promise<unknown> {
   const accountId = options.accountId();
-  const data = { gateway: options.gateway, ...(accountId ? { account_id: accountId } : {}), intent };
+  const cartId = options.cartId?.();
+  const data = { gateway: options.gateway, ...(accountId ? { account_id: accountId } : {}), ...(cartId ? { cart_id: cartId } : {}), intent };
   const query: string[] = [];
   serialize('$jsonp', { method, callback: 'none' }, query);
   serialize('$data', data, query);
