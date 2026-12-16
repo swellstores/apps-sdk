@@ -71,6 +71,48 @@ export interface SwellRequestContext {
   readonly signatureVerified: boolean;
 }
 
+export interface StorefrontCartSummary {
+  readonly id: string;
+  readonly item_quantity: number;
+}
+
+export interface StorefrontCartSeed {
+  readonly cart: StorefrontCartSummary | null;
+  readonly nonce: string;
+  readonly binding: string;
+  readonly apiUrl: string;
+  readonly issuedAt: number;
+  readonly expiresAt: number;
+}
+
+const cartSeeds = new WeakMap<SwellRequestContext, StorefrontCartSeed>();
+
+/** One document's initialCart for swell-js. Keep it with the private response that rendered it. */
+export function getStorefrontCartSeed(context: SwellRequestContext): StorefrontCartSeed | undefined {
+  return cartSeeds.get(context);
+}
+
+/** Returns a request-local observation. Serve personalized HTML or JSON with Cache-Control: private, no-store. */
+export function getStorefrontCartSummary(context: SwellRequestContext): StorefrontCartSummary | null | undefined {
+  return cartSeeds.get(context)?.cart;
+}
+
+async function readCartSummary(encoded: string, digest: string): Promise<StorefrontCartSummary | null | undefined> {
+  if (encoded.length >= 15_600 || !/^[A-Za-z0-9_-]{43}$/.test(digest)) return;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(encoded));
+  const actual = btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (actual !== digest) return;
+  try {
+    const projection = JSON.parse(decodeURIComponent(encoded));
+    if (!projection || typeof projection !== 'object' || Array.isArray(projection) || !Object.hasOwn(projection, 'cart')) return;
+    const { cart } = projection;
+    if (cart === null) return null;
+    if (typeof cart?.id === 'string' && cart.id.trim() && Number.isSafeInteger(cart.item_quantity) && cart.item_quantity >= 0) {
+      return Object.freeze({ id: cart.id, item_quantity: cart.item_quantity });
+    }
+  } catch { /* An omitted or invalid observation leaves the count unknown. */ }
+}
+
 // One status and code for every cause. The message names the two causes a developer can act on.
 function invalidContext(message = 'Missing or invalid Swell context'): SwellError {
   return new SwellError(message, { status: 401, code: 'invalid_swell_context' });
@@ -167,6 +209,17 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
   } catch { throw invalidContext(); }
   // Said last, of a context with nothing else wrong. One is valid for about a minute.
   if (expired) throw invalidContext('Swell context expired: verify it once, when the request arrives');
+  const proof = payload.cart_observation as { digest?: unknown; nonce?: unknown; binding?: unknown } | undefined;
+  if (verify && context.storefrontId && !context.surface && !context.hostApp && typeof proof?.digest === 'string' &&
+    typeof proof.nonce === 'string' && /^[A-Za-z0-9_-]{22}$/.test(proof.nonce) &&
+    typeof proof.binding === 'string' && /^[A-Za-z0-9_-]{43}$/.test(proof.binding)) {
+    const encoded = headers.get('Swell-Storefront-Context');
+    const summary = encoded ? await readCartSummary(encoded, proof.digest) : undefined;
+    if (summary !== undefined) cartSeeds.set(context, Object.freeze({
+      cart: summary, nonce: proof.nonce, binding: proof.binding, apiUrl: context.adminUrl,
+      issuedAt: (payload.iat as number) * 1000, expiresAt: (payload.exp as number) * 1000,
+    }));
+  }
   return context;
 }
 

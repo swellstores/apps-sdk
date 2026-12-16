@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { isStorefrontRequest, verifySwellContext, requireStoreUser, getStorefrontConfig, SwellBackendAPI, SwellError } from '../dist/index.js';
+import { isStorefrontRequest, verifySwellContext, requireStoreUser, getStorefrontConfig, getStorefrontCartSeed, getStorefrontCartSummary, SwellBackendAPI, SwellError } from '../dist/index.js';
 import { createSigner } from './helpers/context.mjs';
 
 const nativeFetch = globalThis.fetch;
@@ -327,4 +328,38 @@ test('host_app (a storefront host calling on a shopper\'s behalf) is exposed as 
   assert.equal((await resolve(base)).hostApp, undefined);
   assert.equal((await resolve({ ...base, host_app: null })).hostApp, undefined);
   for (const bad of ['', 'Wave', 'a b', 7, 'x'.repeat(65)]) await assert.rejects(resolve({ ...base, host_app: bad }), invalid, JSON.stringify(bad));
+});
+
+test('the verified page or config request exposes only its bound cart projection', async () => {
+  const { signer, env } = fixture();
+  async function read(value, { claims = {}, encoded = value, verify = true } = {}) {
+    const token = signer.token({ storefront_id: 'front', cart_observation: {
+      digest: createHash('sha256').update(value).digest('base64url'), nonce: 'n'.repeat(22), binding: 'b'.repeat(43) }, ...claims });
+    const headers = new Headers({ 'Swell-Context': token, 'Swell-Public-Key': 'pk' });
+    if (encoded !== null) headers.set('Swell-Storefront-Context', encoded);
+    const context = await verifySwellContext(headers, { env: { ...env, SWELL_VERIFY_HEADERS: String(verify) } });
+    const config = getStorefrontConfig(context);
+    assert.equal('cart' in config || 'initialCart' in config, false);
+    const seed = getStorefrontCartSeed(context);
+    if (seed) {
+      assert.deepEqual(Object.keys(seed).sort(), ['apiUrl', 'binding', 'cart', 'expiresAt', 'issuedAt', 'nonce']);
+      assert.equal(seed.cart, getStorefrontCartSummary(context));
+      assert.ok(Object.isFrozen(seed));
+    }
+    return getStorefrontCartSummary(context);
+  }
+  const header = cart => encodeURIComponent(JSON.stringify({ cart, account: { id: 'private' } }));
+  for (const n of [0, 7]) assert.deepEqual(await read(header({ id: 'current', item_quantity: n, extra: true })),
+    { id: 'current', item_quantity: n });
+  assert.equal(await read(header(null)), null);
+  for (const cart of [undefined, {}, { id: '', item_quantity: 0 }, { id: 'c', item_quantity: -1 }, { id: 'c', item_quantity: 1.5 }]) {
+    assert.equal(await read(header(cart)), undefined);
+  }
+  for (const options of [{ encoded: null }, { encoded: header(null) }, { verify: false },
+    { claims: { cart_observation: undefined } }, { claims: { surface: 'storefront' } },
+    { claims: { surface: 'checkout' } }, { claims: { storefront_id: null } }]) {
+    assert.equal(await read(header({ id: 'c', item_quantity: 1 }), options), undefined);
+  }
+  assert.equal(await read('%'), undefined);
+  assert.equal(await read('x'.repeat(15600)), undefined);
 });

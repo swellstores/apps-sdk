@@ -1,4 +1,4 @@
-import { SwellBackendAPI, SwellError, getStorefrontConfig, requireStoreUser, verifySwellContext, verifySwellWebhook } from '@swell/apps-sdk';
+import { SwellBackendAPI, SwellError, getStorefrontCartSummary, getStorefrontConfig, requireStoreUser, verifySwellContext, verifySwellWebhook } from '@swell/apps-sdk';
 import type { SwellCollection, SwellRequestContext, StoreUser, SwellHeadersEnv, SwellData, TransactionOperation, TransactionOptions, SwellWebhook, VerifySwellWebhookOptions } from '@swell/apps-sdk';
 import { createStorefrontClient } from '@swell/apps-sdk/storefront';
 import type { CookieOptions } from '@swell/apps-sdk/storefront';
@@ -51,6 +51,7 @@ async function requestContext(env: SwellHeadersEnv) {
   const resolved: SwellRequestContext = await verifySwellContext(headers, { env, appId: 'app', storeId: 'store' });
   const storeUser: StoreUser = requireStoreUser(resolved);
   const optional: StoreUser | null = resolved.storeUser;
+  const cart: Readonly<{ id: string, item_quantity: number }> | null | undefined = getStorefrontCartSummary(resolved);
   const publicConfig: PublicConfig = getStorefrontConfig(resolved);
   const client = new SwellBackendAPI({ context: resolved });
   // @ts-expect-error verified context and raw credentials cannot be mixed
