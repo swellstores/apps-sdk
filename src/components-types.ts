@@ -5,8 +5,11 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
   /** Bound value, when the place provides one. */
   readonly value: TValue;
   setValue(value: TValue): void;
-  /** Data of the place, provided by the host. */
-  readonly context: TContext;
+  /**
+   * Data of the place, provided by the host, with `domain`: the hostname (no scheme, no port) of the page that shows
+   * the component; for a checkout on a custom domain, that domain.
+   */
+  readonly context: TContext & { readonly domain: string };
   /** Configuration from the usage site. */
   readonly params: Readonly<Record<string, unknown>>;
   /** The app's public settings. */
@@ -51,7 +54,10 @@ export interface ComponentProps<TValue = unknown, TContext = Record<string, unkn
 
 /** Props of a component the merchant placed in the checkout, and of a shipping extension's component inside its delivery option. */
 export interface CheckoutComponentProps<TValue = unknown, TSettings = Record<string, unknown>>
-  extends ComponentProps<TValue, SwellCheckoutContext, TSettings>, SwellCheckoutComponentProps {}
+  extends ComponentProps<TValue, SwellCheckoutContext, TSettings>, SwellCheckoutComponentProps {
+  // Both bases declare context, so it is declared again as the type that fits both
+  readonly context: SwellCheckoutContext & { readonly domain: string };
+}
 
 /** Props of a payment extension's component, in its payment method. */
 export interface PaymentComponentProps<TValue = unknown, TCart extends object = Record<string, unknown>, TSettings = Record<string, unknown>>
@@ -120,7 +126,8 @@ export interface ComponentModule {
 /** Data a host passes to a component. Values must be structured-cloneable. */
 export interface ComponentInput<TValue = unknown, TContext = Record<string, unknown>> {
   value?: TValue;
-  context?: TContext;
+  /** The component's `context` without `domain`, which the frame sets. */
+  context?: Omit<TContext, 'domain'>;
   params?: Record<string, unknown>;
   readonly?: boolean;
   locale?: string;

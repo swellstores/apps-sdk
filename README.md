@@ -208,7 +208,7 @@ export default function ColorPicker({ value, setValue, readonly }: ComponentProp
 | Prop | Description |
 | --- | --- |
 | `value`, `setValue(value)` | The bound value, when the place provides one (for example a content field). `setValue` re-renders the component with the new value (in a microtask, before the next event) and sends it to the host; the host sends a value back only when it changes elsewhere or when the host rejects the one you set |
-| `context` | Data of the place: for a content field `{ record, field }` |
+| `context` | Data of the place: for a content field `{ record, field }`. Every place also gets `context.domain`, the hostname (no scheme, no port) of the page that shows the component, such as the custom domain of a checkout on one; the frame takes it from the host page's origin |
 | `params` | Configuration from the place that uses the component |
 | `settings` | The app's public settings |
 | `config` | What the merchant set where the component is placed: `config.settings` holds the values of the fields the component declares in its `config.settings` (see [Checkout components](#checkout-components)), and is empty when the host sets none |
@@ -271,7 +271,7 @@ export default function Card({ payment, on, context }: PaymentComponentProps) {
 
 - `extension: { id }` ties the component to an extension of the app's `swell.json`. An object is the new contract; a string is the legacy `swell.app` contract.
 - `targets: [{ id: 'checkout.payment.methods' }]` opts the component into hosted checkout's payment methods place.
-- A payment component declares its props as `PaymentComponentProps`: the props of every component, with a `PaymentContext` as `context` (the `target` place, the `cart` with `account_id`, `currency` and `capture_total`, and the selected `method`), `payment`, and `cart`, the cart methods of [Checkout components](#checkout-components). Pass your own cart type as its second generic, `PaymentComponentProps<never, MyCart>`.
+- A payment component declares its props as `PaymentComponentProps`: the props of every component, with a `PaymentContext` as `context` (the `target` place, the `cart` with `account_id`, `currency` and `capture_total`, the selected `method`, and the page's `domain`), `payment`, and `cart`, the cart methods of [Checkout components](#checkout-components). Pass your own cart type as its second generic, `PaymentComponentProps<never, MyCart>`.
 - `submit` (data `PaymentSubmitData`) and `redirect` (data `PaymentRedirectData`, after a redirect back to checkout) handlers return `{ billing }` (`PaymentSubmitResult`), which is merged into the cart's billing.
 - `payment.createIntent(data)` and `payment.getIntent(data)` create or read a payment intent through the Swell vault; the account comes from `context.cart.account_id`. The cart in `context` comes from the host page, so when the amount matters, compute or verify it on the server in `create_intent`.
 - Render visible content before opening a modal, so the customer sees the component in the payment methods list.
@@ -351,9 +351,11 @@ badge.unmount();
 
 `mount` returns the handle right away and loads the app's component list in the background. It throws only when the target element does not exist.
 
+The `context` you pass to `mount` and `update` leaves out `domain`, and its type omits it: the frame sets `context.domain` from your page's origin.
+
 | Handle | Description |
 | --- | --- |
-| `ready` | Resolves when the component has mounted in its frame. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
+| `ready` | Resolves when the component has mounted in its frame, with the target's height and `data-empty` already set from its first render. Rejects when the app or component cannot be loaded, when the frame page does not start within 10 seconds of loading, when the props cannot be sent, or when you unmount first |
 | `on(event, handler)` | Listen to `change` (new value), `validity` (error or `null`), `fetched` (a `props.fetch` request to the app's own origin other than `GET` and `HEAD` settled, once for those that settle close together: the app's backend may have changed your data) and `error` (load, start, token and component failures, including the ones that reject `ready`). Returns a function that removes the listener; other event names are ignored |
 | `update(input)` | Re-render with new `value`, `context`, `params`, `readonly`, `locale`, `theme`, `ui` or `config` (`{ settings }`, the placement's settings). Updates made before the component list loads are kept |
 | `emit(event, data)` | Waits for `ready`, then resolves with the last result other than `undefined` of the component's `on` handlers for the event, or rejects with the first error one throws |

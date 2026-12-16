@@ -83,7 +83,7 @@ class LaterAccessor extends SwellError { get retryAfter() { return 30; } }
 // @ts-expect-error Function execution is not part of the public SDK.
 import type { SwellRequest } from '@swell/apps-sdk/functions';
 import { createComponents, startComponentFrame } from '@swell/apps-sdk/components';
-import type { ComponentConfig, ComponentHandle, ComponentPayment, ComponentProps, ComponentToken, PaymentContext, PaymentRedirectData, PaymentSubmitData, PaymentComponentProps, PaymentSubmitResult, PlaceComponent, TargetHandle } from '@swell/apps-sdk/components';
+import type { ComponentConfig, ComponentHandle, ComponentPayment, ComponentProps, ComponentToken, NamedMountOptions, PaymentContext, PaymentRedirectData, PaymentSubmitData, PaymentComponentProps, PaymentSubmitResult, PlaceComponent, TargetHandle } from '@swell/apps-sdk/components';
 const components = createComponents({ storeId: 's', publicKey: 'pk', getToken: async (app: string): Promise<ComponentToken> => ({ token: app, expires: 0 }) });
 function mountComponent(element: HTMLElement) {
   const handle: ComponentHandle<string> = components.mount<string>(element, { app: 'app', component: 'ColorPicker', value: '#fff', context: { id: '1' } });
@@ -147,6 +147,7 @@ function mountPlace(element: HTMLElement, method: { id: string; extension_app_id
 }
 function Pay({ payment, on, context }: PaymentComponentProps<never, { note?: string }>) {
   const place: string = context.target;
+  const domain: string = context.domain;
   const note: string | undefined = context.cart.note;
   on('submit', async (data): Promise<PaymentSubmitResult> => ({ billing: { ...(data as PaymentSubmitData).billing, intent: await payment.createIntent<{ id: string }>({ amount: context.cart.capture_total }) } }));
   on('redirect', (data): PaymentSubmitResult => ({ billing: { intent: (data as PaymentRedirectData).params.payment_intent } }));
@@ -178,6 +179,11 @@ function GiftNote({ value, setValue, context }: ComponentProps<{ note?: string }
   context.cart.checkout_id;
   // @ts-expect-error the context is read-only
   context.cart.grand_total = 0;
+}
+// A host passes the checkout context without domain, which the frame sets
+function mountGiftNote(element: HTMLElement, cart: CheckoutContext['cart']) {
+  const options: NamedMountOptions<unknown, CheckoutContext> = { app: 'app', component: 'GiftNote', context: { target: 'checkout.summary.totals.before', cart, step: 'payment' } };
+  return components.mount(element, options);
 }
 startComponentFrame({ bundleUrl: 'https://cdn.test/component.js' });
 import type { MountOptions } from '@swell/apps-sdk/components';

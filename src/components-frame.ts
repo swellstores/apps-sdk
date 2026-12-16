@@ -221,8 +221,10 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   };
   const cart = Object.fromEntries(CART_METHODS.map(name => [name, (...args: unknown[]) => request(`cart.${name}`, args)]));
   const offers = (namespace: object, prefix = '') => Object.keys(namespace).every(name => actions.includes(prefix + name));
+  // The frame knows the page's host from the validated parent origin, so every host gives it without sending it
+  const domain = new URL(parentOrigin).hostname;
   const componentProps = () => ({
-    ...(props as WireProps), config: props?.config ?? NO_CONFIG, ...callbacks,
+    ...(props as WireProps), context: { ...(props?.context as object), domain }, config: props?.config ?? NO_CONFIG, ...callbacks,
     ...(offers(payment) ? { payment } : {}), ...(offers(cart, 'cart.') ? { cart } : {}),
   }) as ComponentProps;
 
@@ -453,8 +455,9 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     await loaded.mount(target, componentProps());
     module = loaded;
     if (props !== mountedProps) await loaded.update(target, componentProps());
-    post({ type: 'ready' });
+    // The height first, so at ready the host's height and data-empty show the first render
     reportHeight();
+    post({ type: 'ready' });
     if (uiError) post({ type: 'error', message: `Swell UI failed to load: ${errorMessage(uiError)}` });
   }
 
