@@ -481,6 +481,17 @@ export const isComponentBlock = (block: Pick<Block, 'component'>): boolean => ty
 export const hasScriptBlocks = (app: Pick<AppBlocks, 'blocks'>): boolean => app.blocks.some((b) => !isComponentBlock(b));
 
 /**
+ * A block's props with each unset prop's default: a new instance's settings (no props), or a placed block's settings
+ * with defaults the app added later. A value already set stays, an empty one too; pickers and page props have no
+ * default, so they stay unset.
+ */
+export function fillBlockDefaults(block: Pick<Block, 'props'>, props: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...props };
+  for (const p of block.props ?? []) if (p.default !== undefined && out[p.id] === undefined) out[p.id] = p.default;
+  return out;
+}
+
+/**
  * The CSP sources a page adds for its blocks. scripts: the apps whose `script` blocks it holds (or may show, in a cart
  * drawer); frames: those whose `component` blocks it holds. A script URL is a source without its query (CSP sources
  * have none).
