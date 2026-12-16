@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
-import { BLOCK_LIMITS, appFrontendOrigin, blockAllowedOn, blockPlacedAs, blockCspSources, hasScriptBlocks, isComponentBlock, readAppBlocks, readInstalledBlocks, startBlockRegistry } from '../dist/blocks.js';
+import { BLOCK_LIMITS, appFrontendOrigin, blockAllowedOn, blockPlacedAs, blockCspSources, fillBlockDefaults, hasScriptBlocks, isComponentBlock, readAppBlocks, readInstalledBlocks, startBlockRegistry } from '../dist/blocks.js';
 import { startComponentBlocks } from '../dist/components-blocks.js';
 import { wrap, unwrap } from '../dist/components-protocol.js';
 
@@ -286,6 +286,27 @@ test('blockAllowedOn and blockCspSources', () => {
     scriptSrc: [`${ORIGIN}/embed.js`], connectSrc: ['https://api.test'], imgSrc: ['data:'], frameSrc: [ORIGIN],
   });
   assert.deepEqual(blockCspSources([], []), { scriptSrc: [], connectSrc: [], imgSrc: [], frameSrc: [] });
+});
+
+test('fillBlockDefaults fills each unset prop with its default and keeps set values, empty and false too', () => {
+  const block = {
+    props: [
+      { id: 'message', type: 'text', label: 'Message', default: 'Hello' },
+      { id: 'count', type: 'number', label: 'Count', default: 3 },
+      { id: 'show_heading', type: 'boolean', label: 'Show heading', default: true },
+      { id: 'note', type: 'text', label: 'Note' },
+      { id: 'products', type: 'products', label: 'Products' },
+      { id: 'page', type: 'page', label: 'Page' },
+    ],
+  };
+  assert.deepEqual(fillBlockDefaults(block), { message: 'Hello', count: 3, show_heading: true });
+  const set = { message: '', count: 0, show_heading: false, products: ['p1'], other: 'kept' };
+  assert.deepEqual(fillBlockDefaults(block, set), set);
+  assert.deepEqual(fillBlockDefaults(block, { count: 5 }), { message: 'Hello', count: 5, show_heading: true });
+  assert.deepEqual(fillBlockDefaults({}, { a: 1 }), { a: 1 });
+  const props = { count: 5 };
+  fillBlockDefaults(block, props);
+  assert.deepEqual(props, { count: 5 });
 });
 
 // ---- In the page ----
