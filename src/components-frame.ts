@@ -428,6 +428,9 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   win.addEventListener('resize', () => detectOverlay(false));
 
   new win.ResizeObserver(reportHeight).observe(target);
+  // A hidden or offscreen cross-origin frame is not rendered, so its ResizeObserver stays silent: a component that
+  // fills in out of sight, such as a wallet button once the wallet answers, reports its height from its DOM changes
+  new win.MutationObserver(reportHeight).observe(target, { childList: true, subtree: true, attributes: true, characterData: true });
 
   let loading: Promise<ComponentModule> | null = null;
 

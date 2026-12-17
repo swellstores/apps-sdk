@@ -989,6 +989,19 @@ test('frame says hello, mounts the bundle with host props and reports ready', as
   assert.equal(types().filter(type => type === 'resize').length, 1);
 });
 
+test('a component that fills in while its frame is out of sight reports its height from its DOM', async (t) => {
+  // The harness never runs the frame's ResizeObserver, as a browser does not in a hidden or offscreen frame
+  const { send, posted, root } = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  const heights = () => posted.filter(({ message }) => message.type === 'resize').map(({ message }) => [message.height, message.empty]);
+  assert.deepEqual(heights(), [[1, true]]);
+  root().getBoundingClientRect = () => ({ height: 48 });
+  root().append(root().ownerDocument.createElement('div'));
+  await tick();
+  assert.deepEqual(heights(), [[1, true], [48, false]]);
+});
+
 test('frame shows the host theme on its root, light from a host that sends none, and follows it', async (t) => {
   const { win, calls, send } = startFrame(t);
   const rootStyle = () => [win.document.documentElement.dataset.theme, win.document.documentElement.style.colorScheme];
