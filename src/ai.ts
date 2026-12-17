@@ -107,6 +107,12 @@ export type AIOptions = ({
 const MAX_RETRIES = 5;
 const RETRY_STATUS = (status: number) => status === 408 || status === 409 || status === 429 || status >= 500;
 
+/**
+ * Asks the gateway to keep a slow answer alive: past about 20 seconds it starts a 200 JSON response and sends whitespace
+ * until the answer is ready, so no proxy in between cuts a long call off. An error after that comes in the body.
+ */
+const KEEP_ALIVE = { 'Swell-AI-Keep-Alive': '1' };
+
 /** The tool Swell adds for `swell.skills`. */
 export const SKILL_TOOL = 'swell_skill';
 
@@ -124,7 +130,7 @@ export class SwellAI {
   readonly messages = {
     /** One message. Resolves to the model's reply, with `swell`: the task, the model that ran it and its cost. */
     create: (body: SwellAIMessageRequest, options?: SwellAICallOptions): Promise<SwellAIMessage> =>
-      this.#json('POST', '/messages', { ...body, stream: false }, undefined, options),
+      this.#json('POST', '/messages', { ...body, stream: false }, KEEP_ALIVE, options),
     /** One message, streamed: Messages events, then a final `{ type: 'swell' }` event. */
     stream: (body: SwellAIMessageRequest, options?: SwellAICallOptions): AsyncGenerator<SwellAIStreamEvent> =>
       this.#stream({ ...body, stream: true }, options),
@@ -132,7 +138,7 @@ export class SwellAI {
 
   readonly images = {
     create: (body: SwellAIImageRequest, options?: SwellAICallOptions): Promise<SwellAIData> =>
-      this.#json('POST', '/images', body, undefined, options),
+      this.#json('POST', '/images', body, KEEP_ALIVE, options),
   };
 
   // `start` is declared as a method, so a stand-in that takes only a string still fits its type.
@@ -225,7 +231,20 @@ export class SwellAI {
   }
 
   async #json<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>, options?: SwellAICallOptions): Promise<T> {
-    return (await this.#fetch(method, path, body, headers, options)).json() as Promise<T>;
+    for (let attempt = 0; ; attempt++) {
+      const result = await (await this.#fetch(method, path, body, headers, options)).json();
+      // A kept-alive answer went out as a 200 before it was ready: an error after that comes in the body with its status,
+      // and is repeated like the same status would be
+      if (result?.type === 'error' && result.error && typeof result.error === 'object') {
+        const status = Number(result.error.status) || 502;
+        if (attempt < this.#retries && RETRY_STATUS(status)) {
+          await wait(retryDelay(attempt), options?.signal);
+          continue;
+        }
+        throw new SwellError(result, { status });
+      }
+      return result as T;
+    }
   }
 
   async *#stream(body: SwellAIData, options?: SwellAICallOptions): AsyncGenerator<SwellAIStreamEvent> {
