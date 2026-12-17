@@ -160,9 +160,11 @@ const typedPayment: ComponentPayment = ({} as PaymentComponentProps).payment;
 ({} as ComponentProps).payment;
 // A payment method's own Pay button places the order through the checkout, with the label of the checkout's button
 const buttonConfig: ComponentConfig = { extension: { id: 'wallet' }, targets: [{ id: 'checkout.payment.button' }] };
-function WalletButton({ cart, context }: PaymentComponentProps) {
+function WalletButton({ cart, checkout, context }: PaymentComponentProps) {
   const label: string | undefined = context.label;
   const methods: PaymentCartMethods | undefined = cart;
+  const asked: PaymentCheckoutMethods | undefined = checkout;
+  const valid: Promise<boolean> | undefined = checkout?.validate?.();
   const placed: Promise<CheckoutOrder> | undefined = cart?.submitOrder?.({ billing: { wallet: { token: 't' } } });
   const plain: Promise<CheckoutOrder> | undefined = cart?.submitOrder?.();
   // @ts-expect-error only the chosen method's button gets submitOrder
@@ -171,9 +173,11 @@ function WalletButton({ cart, context }: PaymentComponentProps) {
 }
 // @ts-expect-error a component the merchant placed gets no submitOrder
 ({} as CheckoutComponentProps).cart?.submitOrder;
+// @ts-expect-error nor checkout
+({} as CheckoutComponentProps).checkout;
 // Apps built before payment still call the actions by name
 function LegacyPay({ call }: ComponentProps<never, PaymentContext>) { return call<{ id: string }>('createIntent', { amount: 1 }); }
-import type { CheckoutComponentProps, CheckoutContext, CheckoutOrder, PaymentCartMethods } from '@swell/apps-sdk/components';
+import type { CheckoutComponentProps, CheckoutContext, CheckoutOrder, PaymentCartMethods, PaymentCheckoutMethods } from '@swell/apps-sdk/components';
 // @ts-expect-error the address shape stays in @swell/app-types
 import type { CheckoutAddress } from '@swell/apps-sdk/components';
 // A checkout component reads where it stands and the public cart, and keeps the app's own cart fields in value

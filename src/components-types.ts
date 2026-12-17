@@ -1,4 +1,4 @@
-import type { SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentCartMethods, SwellPaymentContext } from '@swell/app-types/index.js';
+import type { SwellCheckoutComponentProps, SwellCheckoutContext, SwellPaymentCartMethods, SwellPaymentCheckoutMethods, SwellPaymentContext } from '@swell/app-types/index.js';
 
 /** Props every app component receives. Places differ only in what they put into them. */
 export interface ComponentProps<TValue = unknown, TContext = Record<string, unknown>, TSettings = Record<string, unknown>> {
@@ -72,6 +72,11 @@ export interface PaymentComponentProps<TValue = unknown, TCart extends object = 
    * there for the chosen method's component in `checkout.payment.button` only.
    */
   readonly cart?: SwellPaymentCartMethods;
+  /**
+   * Asks the checkout whether it can place the order: `validate()`, in the click handler of the method's own Pay button
+   * before the provider's window opens. There for the chosen method's component in `checkout.payment.button` only.
+   */
+  readonly checkout?: SwellPaymentCheckoutMethods;
 }
 
 /** The host's payment actions, each resolving with the vault's answer or rejecting with its error. */

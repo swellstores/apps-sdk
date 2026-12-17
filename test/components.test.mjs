@@ -1485,6 +1485,27 @@ test('cart.submitOrder sends its data to the host and resolves or rejects with i
   await assert.rejects(refused, /The total changed/);
 });
 
+// The chosen payment method's button asks the checkout before its provider's window opens
+test('checkout.validate is there only when the host offers it, and sends the call and settles with the answer', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: [...CART_ACTIONS, 'cart.submitOrder'] });
+  await tick();
+  assert.equal('checkout' in calls[0][1], false);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: [...CART_ACTIONS, 'cart.submitOrder', 'checkout.validate'] });
+  await tick();
+  const { checkout } = calls.at(-1)[1];
+  assert.deepEqual(Object.keys(checkout), ['validate']);
+  const ready = checkout.validate();
+  const refused = checkout.validate();
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [['checkout.validate', []], ['checkout.validate', []]]);
+  send({ type: 'reply', call: sentCalls[0].call, result: false });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'The payment method is not the chosen one.' });
+  assert.equal(await ready, false);
+  await assert.rejects(refused, /not the chosen one/);
+});
+
 test('a cart method sends its arguments as a list and settles with the reply', async (t) => {
   const { calls, send, posted } = startFrame(t);
   send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS });

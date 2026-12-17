@@ -149,7 +149,7 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   const handlers = new Map<string, ((data: unknown) => unknown)[]>();
   // Host actions announced in init, the namespaces of them in the props, and calls waiting for their reply
   let actions: string[] = [];
-  let offered: { payment?: object; cart?: object } = {};
+  let offered: { payment?: object; cart?: object; checkout?: object } = {};
   let calls = 0;
   const replies = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
@@ -215,13 +215,15 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     },
   };
   // Host actions as methods, created once like the callbacks; a namespace is in the props with the methods the host
-  // offers, when it offers any. A payment method sends its one argument as the action's data; a cart method is the
-  // action `cart.<method>` and sends its arguments as a list, so a method of several reaches the host whole.
+  // offers, when it offers any. A payment method sends its one argument as the action's data; a cart or checkout method
+  // is the action `cart.<method>` or `checkout.<method>` and sends its arguments as a list, so a method of several
+  // reaches the host whole.
   const payment = {
     createIntent: <T>(data?: unknown) => request<T>('createIntent', data),
     getIntent: <T>(data?: unknown) => request<T>('getIntent', data),
   };
   const cart = Object.fromEntries(CART_METHODS.map(name => [name, (...args: unknown[]) => request(`cart.${name}`, args)]));
+  const checkout = { validate: (...args: unknown[]) => request('checkout.validate', args) };
   // Picked when the host announces its actions, so the component gets the same object on every render
   const offer = (key: string, namespace: object, prefix = '') => {
     const methods = Object.entries(namespace).filter(([name]) => actions.includes(prefix + name));
@@ -474,7 +476,7 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     switch (message.type) {
       case 'init':
         actions = Array.isArray(message.actions) ? message.actions.filter(name => typeof name === 'string') : [];
-        offered = { ...offer('payment', payment), ...offer('cart', cart, 'cart.') };
+        offered = { ...offer('payment', payment), ...offer('cart', cart, 'cart.'), ...offer('checkout', checkout, 'checkout.') };
         props = message.props;
         applyTheme();
         showHostText(message.text);

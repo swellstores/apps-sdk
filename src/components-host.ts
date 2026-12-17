@@ -47,8 +47,8 @@ export interface EmbedOptions<TValue = unknown, TContext = Record<string, unknow
   title?: string;
   getToken?: () => Promise<ComponentToken>;
   /**
-   * Actions the component calls. `cart.<method>` reaches it as that method of `props.cart`, and gets the method's
-   * arguments as a list; `createIntent` and `getIntent` reach it as those methods of `props.payment`. Each namespace
+   * Actions the component calls. `cart.<method>` and `checkout.<method>` reach it as that method of `props.cart` and
+   * `props.checkout`, and get the method's arguments as a list; `createIntent` and `getIntent` reach it as those methods of `props.payment`. Each namespace
    * holds the methods offered, and is missing when none is. A name without a namespace is reached with `props.call`
    * too. Results must be structured-cloneable.
    */
