@@ -35,9 +35,9 @@ const context = await verifySwellContext(request.headers, {
 });
 ```
 
-When an app component makes the request, `context.surface` says where it runs: `'admin'`, `'checkout'` or `'storefront'`. Treat `'storefront'` and `'checkout'` calls like public routes; check `context.surface === 'admin'` before doing anything that only a merchant may do.
+When an app component makes the request, `context.surface` says where it runs: `'admin'`, `'checkout'` or `'storefront'`, and `context.appHost` is the host of your app's own address the call came through (its component frame's origin, `host[:port]`, lowercase). Treat `'storefront'` and `'checkout'` calls like public routes; check `context.surface === 'admin'` before doing anything that only a merchant may do.
 
-On a `'checkout'` call, `context.cartId` is the cart the shopper's checkout addresses and `context.accountId` the signed-in shopper (`undefined` for a guest). Read that cart with the Backend API rather than trusting cart data the browser sends.
+On a `'checkout'` call, `context.cartId` is the cart the shopper's checkout addresses, `context.accountId` the signed-in shopper (`undefined` for a guest) and `context.checkoutHost` the host of the checkout page (custom domains included, `host[:port]`, lowercase). Read that cart with the Backend API rather than trusting cart data the browser sends.
 
 ### Storefront requests
 

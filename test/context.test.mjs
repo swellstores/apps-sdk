@@ -308,6 +308,22 @@ test('checkout claims (cart, account) are exposed when present and validated', a
   }
 });
 
+test('checkout_host and app_host are exposed as checkoutHost and appHost when they are hosts, and refused otherwise', async () => {
+  const { resolve } = fixture();
+  const ctx = await resolve({ surface: 'checkout', cart_id: 'cart1', checkout_host: 'www.shop.example.com', app_host: 'store--inst1--app.swell.store' });
+  assert.deepEqual([ctx.checkoutHost, ctx.appHost], ['www.shop.example.com', 'store--inst1--app.swell.store']);
+  const local = await resolve({ surface: 'checkout', cart_id: 'cart1', checkout_host: 'test.swell.test:3000', app_host: 'test--inst1--app.swell.test:3000' });
+  assert.deepEqual([local.checkoutHost, local.appHost], ['test.swell.test:3000', 'test--inst1--app.swell.test:3000']);
+  assert.equal((await resolve({ surface: 'admin', app_host: 'store--inst1--app.swell.store' })).appHost, 'store--inst1--app.swell.store');
+  const plain = await resolve({ checkout_host: null, app_host: null });
+  assert.deepEqual([plain.checkoutHost, plain.appHost], [undefined, undefined]);
+  for (const field of ['checkout_host', 'app_host']) {
+    for (const bad of ['', 'Shop.Example.com', 'https://shop.example.com', 'shop.example.com/checkout', 7]) {
+      await assert.rejects(resolve({ surface: 'checkout', cart_id: 'cart1', [field]: bad }), invalid, `${field} ${JSON.stringify(bad)}`);
+    }
+  }
+});
+
 test('storefront client_ip is exposed as clientIp when it is an address, and refused otherwise', async () => {
   const { resolve } = fixture();
   const base = { surface: 'storefront', storefront_id: 'sf1' };
