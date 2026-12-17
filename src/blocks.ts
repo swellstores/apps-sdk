@@ -38,11 +38,13 @@ export interface BlockProp {
 }
 
 /**
- * Where the editor offers to add a block, on the merchant's say-so: a page type from its `pages`, after or before a
- * section type, and for an inline block the section type to add it inside.
+ * Where the editor offers to add a block, on the merchant's say-so: a page type from its `pages`, first, or after or
+ * before a section type, and for an inline block the section type to add it inside (`first` then puts it before the
+ * section's other blocks).
  */
 export interface BlockPosition {
   page: BlockPage;
+  first?: true;
   after?: string;
   before?: string;
   section?: string;
@@ -140,7 +142,7 @@ const SAMPLE_SOURCE_RE = /^[a-z0-9_]{1,40}$/;
 // The image hosts load (Swell's CDN), and the declaration's own file before push uploads it
 const SAMPLE_IMAGE_RE = /^https:\/\/cdn\.swell\.store\/[A-Za-z0-9._~/%-]{1,400}$/;
 const SAMPLE_FILE_RE = /^frontend:\/\/[A-Za-z0-9._~/-]{1,200}\.(?:png|webp|jpe?g)$/i;
-const POSITION_KEYS = new Set(['page', 'after', 'before', 'section']);
+const POSITION_KEYS = new Set(['page', 'first', 'after', 'before', 'section']);
 const SECTION_TYPE_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const COMPONENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PROP_KEYS = new Set(['id', 'type', 'label', 'description', 'default', 'options', 'min', 'max', 'collection', 'from', 'localized']);
@@ -256,19 +258,20 @@ function propOf(v: unknown): BlockProp | string {
 }
 
 function positionOf(p: unknown, block: Pick<Block, 'pages' | 'placements'>): BlockPosition | string {
-  if (!isObj(p) || Object.keys(p).some((k) => !POSITION_KEYS.has(k))) return 'must be {page, after?, before?, section?}';
-  const { page, after, before, section } = p;
+  if (!isObj(p) || Object.keys(p).some((k) => !POSITION_KEYS.has(k))) return 'must be {page, first?, after?, before?, section?}';
+  const { page, first, after, before, section } = p;
   if (!BLOCK_PAGES.includes(page as BlockPage) || !blockAllowedOn(block, page as BlockPage)) return 'page must be a page type the block goes on';
   for (const [key, value] of Object.entries({ after, before, section })) {
     if (value !== undefined && (typeof value !== 'string' || !SECTION_TYPE_RE.test(value))) return `${key} must be a type name (${SECTION_TYPE_RE.source})`;
   }
-  if (after !== undefined && before !== undefined) return 'sets after or before, not both';
+  if (first !== undefined && first !== true) return 'first must be true';
+  if ([first, after, before].filter((v) => v !== undefined).length > 1) return 'sets one of first, after and before';
   const inline = blockPlacedAs(block, 'inline');
   if (section !== undefined ? !inline : inline && !blockPlacedAs(block, 'section')) {
     return 'section names the section type an inline block goes inside, and is required when it is inline only';
   }
   return {
-    page: page as BlockPage, ...(after !== undefined ? { after: after as string } : {}), ...(before !== undefined ? { before: before as string } : {}),
+    page: page as BlockPage, ...(first ? { first: true as const } : {}), ...(after !== undefined ? { after: after as string } : {}), ...(before !== undefined ? { before: before as string } : {}),
     ...(section !== undefined ? { section: section as string } : {}),
   };
 }
