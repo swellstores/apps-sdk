@@ -1,7 +1,7 @@
 import './guard.js';
 export { getStorefrontConfig } from './context.js';
 export type { HeaderReader } from './context.js';
-export { getStorefrontCartSeed, getStorefrontCartSummary, isStorefrontRequest, verifySwellContext } from './request-context.js';
+export { getStorefrontCartSeed, getStorefrontCartSummary, isStorefrontRequest, isStorefrontWrite, verifySwellContext } from './request-context.js';
 export type { StorefrontCartSeed, StorefrontCartSummary, SwellRequestContext, SwellHeadersEnv, SwellStorefrontMode, SwellSurface, VerifySwellContextOptions } from './request-context.js';
 export { verifySwellWebhook } from './webhook.js';
 export type { SwellWebhook, VerifySwellWebhookOptions } from './webhook.js';

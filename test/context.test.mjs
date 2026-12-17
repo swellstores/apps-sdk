@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { isStorefrontRequest, verifySwellContext, requireStoreUser, getStorefrontConfig, getStorefrontCartSeed, getStorefrontCartSummary, SwellBackendAPI, SwellError } from '../dist/index.js';
+import { isStorefrontRequest, isStorefrontWrite, verifySwellContext, requireStoreUser, getStorefrontConfig, getStorefrontCartSeed, getStorefrontCartSummary, SwellBackendAPI, SwellError } from '../dist/index.js';
 import { createSigner } from './helpers/context.mjs';
 
 const nativeFetch = globalThis.fetch;
@@ -293,6 +293,23 @@ test('storefront claims (host, account, mode) are exposed when present and valid
   assert.deepEqual([plain.storefrontHost, plain.accountId, plain.mode], [undefined, undefined, undefined]);
   for (const bad of [{ storefront_host: 'Shop.Example.com' }, { storefront_host: 'https://shop.example' }, { storefront_host: 1 }, { account_id: 2 }, { account_id: '' }, { mode: 'draft' }]) {
     await assert.rejects(resolve({ surface: 'storefront', storefront_id: 'sf1', ...bad }), invalid, JSON.stringify(bad));
+  }
+});
+
+test('a proxied write: same_origin and form are exposed as sameOrigin and form and validated; isStorefrontWrite needs a storefront request and sameOrigin', async () => {
+  const { resolve } = fixture();
+  const base = { surface: 'storefront', storefront_id: 'sf1', storefront_host: 'shop.example.com' };
+  const write = await resolve({ ...base, same_origin: true, form: { jti: 'AAAAAAAAAAAAAAAAAAAAAA', iat: 1700000000 } });
+  assert.equal(write.sameOrigin, true);
+  assert.deepEqual(write.form, { jti: 'AAAAAAAAAAAAAAAAAAAAAA', iat: 1700000000 });
+  assert.ok(Object.isFrozen(write.form));
+  assert.equal(isStorefrontWrite(write), true);
+  const read = await resolve(base);
+  assert.deepEqual([read.sameOrigin, read.form, isStorefrontWrite(read)], [undefined, undefined, false]);
+  assert.equal((await resolve({ ...base, same_origin: false })).sameOrigin, undefined);
+  assert.equal(isStorefrontWrite(await resolve({ surface: 'admin', storefront_id: 'sf1', same_origin: true })), false);
+  for (const bad of [{ same_origin: 'yes' }, { form: 'x' }, { form: { jti: 'short', iat: 1 } }, { form: { jti: 'AAAAAAAAAAAAAAAAAAAAAA' } }, { form: { jti: 'A'.repeat(22) + '/', iat: 1 } }]) {
+    await assert.rejects(resolve({ ...base, ...bad }), invalid, JSON.stringify(bad));
   }
 });
 
