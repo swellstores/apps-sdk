@@ -27,9 +27,9 @@ export interface NamedMountOptions<TValue = unknown, TContext = Record<string, u
   /** Accessible title of the frame. Defaults to the component name. */
   title?: string;
   /**
-   * Host actions: `cart.<method>` reaches the component as that method of `props.cart` once every method is offered,
-   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
-   * same names.
+   * Host actions: `cart.<method>` reaches the component as that method of `props.cart`, which holds the cart methods
+   * offered, and any name without a namespace with the deprecated `call`. Built-in actions of payment components win
+   * over the same names.
    */
   actions?: HostActions;
 }
@@ -57,9 +57,9 @@ export interface TargetMountOptions<TContext = Record<string, unknown>> extends 
   /** Accessible title of the frames. Defaults to each component's name. */
   title?: string;
   /**
-   * Host actions: `cart.<method>` reaches the components as that method of `props.cart` once every method is offered,
-   * and any name without a namespace with the deprecated `call`. Built-in actions of payment components win over the
-   * same names.
+   * Host actions: `cart.<method>` reaches the components as that method of `props.cart`, which holds the cart methods
+   * offered, and any name without a namespace with the deprecated `call`. Built-in actions of payment components win
+   * over the same names.
    */
   actions?: HostActions;
 }
