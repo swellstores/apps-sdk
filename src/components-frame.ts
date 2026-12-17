@@ -1,4 +1,4 @@
-import type { SwellCheckoutCartMethods } from '@swell/app-types/index.js';
+import type { SwellPaymentCartMethods } from '@swell/app-types/index.js';
 import type { ComponentModule, ComponentProps, ComponentTheme } from './components-types.js';
 import { firstTabbable } from './components-focus.js';
 import { HOST_TEXT, TOKEN_HEADER, unwrap, wrap } from './components-protocol.js';
@@ -46,8 +46,9 @@ const FAR = 1e6;
 // that settle close together lead to one read of the host's data
 const FETCHED_MS = 100;
 // The methods of `props.cart`, which the host offers as the actions `cart.<method>`
-const CART_METHODS: readonly (keyof SwellCheckoutCartMethods)[] = [
+const CART_METHODS: readonly (keyof SwellPaymentCartMethods)[] = [
   'addItem', 'updateItem', 'removeItem', 'setItems', 'applyCoupon', 'removeCoupon', 'applyGiftcard', 'removeGiftcard',
+  'submitOrder',
 ];
 
 /** The UI kit module defines this global. */
@@ -146,8 +147,9 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   // The viewport-covering element while overlay is on
   let blocker: Element | null = null;
   const handlers = new Map<string, ((data: unknown) => unknown)[]>();
-  // Host actions announced in init, and calls waiting for their reply
+  // Host actions announced in init, the namespaces of them in the props, and calls waiting for their reply
   let actions: string[] = [];
+  let offered: { payment?: object; cart?: object; checkout?: object } = {};
   let calls = 0;
   const replies = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
@@ -212,20 +214,26 @@ export function startComponentFrame(options: FrameOptions = {}): void {
       return name.includes('.') ? unknownAction(name) : request<T>(name, data);
     },
   };
-  // Host actions as methods, created once like the callbacks; a namespace is in the props when the host offers all
-  // its actions. A payment method sends its one argument as the action's data; a cart method is the action
-  // `cart.<method>` and sends its arguments as a list, so a method of several reaches the host whole.
+  // Host actions as methods, created once like the callbacks; a namespace is in the props with the methods the host
+  // offers, when it offers any. A payment method sends its one argument as the action's data; a cart or checkout method
+  // is the action `cart.<method>` or `checkout.<method>` and sends its arguments as a list, so a method of several
+  // reaches the host whole.
   const payment = {
     createIntent: <T>(data?: unknown) => request<T>('createIntent', data),
     getIntent: <T>(data?: unknown) => request<T>('getIntent', data),
   };
   const cart = Object.fromEntries(CART_METHODS.map(name => [name, (...args: unknown[]) => request(`cart.${name}`, args)]));
-  const offers = (namespace: object, prefix = '') => Object.keys(namespace).every(name => actions.includes(prefix + name));
+  const checkout = { validate: (...args: unknown[]) => request('checkout.validate', args) };
+  // Picked when the host announces its actions, so the component gets the same object on every render
+  const offer = (key: string, namespace: object, prefix = '') => {
+    const methods = Object.entries(namespace).filter(([name]) => actions.includes(prefix + name));
+    return methods.length ? { [key]: Object.fromEntries(methods) } : {};
+  };
   // The frame knows the page's host from the validated parent origin, so every host gives it without sending it
   const domain = new URL(parentOrigin).hostname;
   const componentProps = () => ({
     ...(props as WireProps), context: { ...(props?.context as object), domain }, config: props?.config ?? NO_CONFIG, ...callbacks,
-    ...(offers(payment) ? { payment } : {}), ...(offers(cart, 'cart.') ? { cart } : {}),
+    ...offered,
   }) as ComponentProps;
 
   // A host before themes sends none: its pages are light
@@ -422,6 +430,9 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   win.addEventListener('resize', () => detectOverlay(false));
 
   new win.ResizeObserver(reportHeight).observe(target);
+  // A hidden or offscreen cross-origin frame is not rendered, so its ResizeObserver stays silent: a component that
+  // fills in out of sight, such as a wallet button once the wallet answers, reports its height from its DOM changes
+  new win.MutationObserver(reportHeight).observe(target, { childList: true, subtree: true, attributes: true, characterData: true });
 
   let loading: Promise<ComponentModule> | null = null;
 
@@ -465,6 +476,7 @@ export function startComponentFrame(options: FrameOptions = {}): void {
     switch (message.type) {
       case 'init':
         actions = Array.isArray(message.actions) ? message.actions.filter(name => typeof name === 'string') : [];
+        offered = { ...offer('payment', payment), ...offer('cart', cart, 'cart.'), ...offer('checkout', checkout, 'checkout.') };
         props = message.props;
         applyTheme();
         showHostText(message.text);

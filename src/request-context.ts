@@ -10,7 +10,7 @@ const SURFACES: readonly unknown[] = ['admin', 'checkout', 'storefront'];
 /** A storefront request's deployment mode. */
 export type SwellStorefrontMode = 'live' | 'preview' | 'editor';
 const MODES: readonly unknown[] = ['live', 'preview', 'editor'];
-// host[:port], lowercase: what Swell puts in storefront_host
+// host[:port], lowercase: what Swell puts in storefront_host, checkout_host and app_host
 const HOST_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$/;
 // An app's id as Swell writes host_app (an app slug)
 const APP_SLUG_RE = /^[a-z0-9_-]{1,64}$/;
@@ -47,6 +47,10 @@ export interface SwellRequestContext {
   readonly accountId?: string;
   /** The cart the shopper's checkout addresses, on a checkout request. */
   readonly cartId?: string;
+  /** The host of the checkout page the component runs on (custom domains included), on a checkout request; unset when Swell can't confirm the store is served on it. */
+  readonly checkoutHost?: string;
+  /** The host of the app's own address the component's request came through, on a component's request. */
+  readonly appHost?: string;
   /** The storefront's deployment mode on a storefront request. */
   readonly mode?: SwellStorefrontMode;
   /**
@@ -177,7 +181,9 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       if (payload[field] != null) requireString(payload[field], field);
     }
     if (payload.surface != null && !SURFACES.includes(payload.surface)) throw invalidContext();
-    if (payload.storefront_host != null && (typeof payload.storefront_host !== 'string' || !HOST_RE.test(payload.storefront_host))) throw invalidContext();
+    for (const host of [payload.storefront_host, payload.checkout_host, payload.app_host]) {
+      if (host != null && (typeof host !== 'string' || !HOST_RE.test(host))) throw invalidContext();
+    }
     if (payload.account_id != null) requireString(payload.account_id, 'account_id');
     if (payload.mode != null && !MODES.includes(payload.mode)) throw invalidContext();
     if (payload.client_ip != null && (typeof payload.client_ip !== 'string' || !IP_RE.test(payload.client_ip))) throw invalidContext();
@@ -197,6 +203,8 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       storefrontHost: (payload.storefront_host as string | null | undefined) ?? undefined,
       accountId: (payload.account_id as string | null | undefined) ?? undefined,
       cartId: (payload.cart_id as string | null | undefined) ?? undefined,
+      checkoutHost: (payload.checkout_host as string | null | undefined) ?? undefined,
+      appHost: (payload.app_host as string | null | undefined) ?? undefined,
       mode: (payload.mode as SwellStorefrontMode | null | undefined) ?? undefined,
       clientIp: (payload.client_ip as string | null | undefined) ?? undefined,
       hostApp: (payload.host_app as string | null | undefined) ?? undefined,

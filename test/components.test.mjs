@@ -989,6 +989,19 @@ test('frame says hello, mounts the bundle with host props and reports ready', as
   assert.equal(types().filter(type => type === 'resize').length, 1);
 });
 
+test('a component that fills in while its frame is out of sight reports its height from its DOM', async (t) => {
+  // The harness never runs the frame's ResizeObserver, as a browser does not in a hidden or offscreen frame
+  const { send, posted, root } = startFrame(t, { module: { mount() {}, update() {}, unmount() {} } });
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  const heights = () => posted.filter(({ message }) => message.type === 'resize').map(({ message }) => [message.height, message.empty]);
+  assert.deepEqual(heights(), [[1, true]]);
+  root().getBoundingClientRect = () => ({ height: 48 });
+  root().append(root().ownerDocument.createElement('div'));
+  await tick();
+  assert.deepEqual(heights(), [[1, true], [48, false]]);
+});
+
 test('frame shows the host theme on its root, light from a host that sends none, and follows it', async (t) => {
   const { win, calls, send } = startFrame(t);
   const rootStyle = () => [win.document.documentElement.dataset.theme, win.document.documentElement.style.colorScheme];
@@ -1404,14 +1417,14 @@ test('payment sends the host payment actions and settles with their replies', as
   await assert.rejects(read, /Invalid signature/);
 });
 
-test('payment is missing unless the host offers both payment actions', async (t) => {
+test('payment carries each payment action the host offers, and is missing when it offers none', async (t) => {
   const { calls, send } = startFrame(t);
   send({ type: 'init', props: HOST_PROPS, token: null });
   await tick();
   assert.equal('payment' in calls[0][1], false);
   send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent'] });
   await tick();
-  assert.equal('payment' in calls.at(-1)[1], false);
+  assert.deepEqual(Object.keys(calls.at(-1)[1].payment), ['createIntent']);
 });
 
 test('payment keeps its identity across renders', async (t) => {
@@ -1426,20 +1439,71 @@ test('payment keeps its identity across renders', async (t) => {
 
 const CART_ACTIONS = ['addItem', 'updateItem', 'removeItem', 'setItems', 'applyCoupon', 'removeCoupon', 'applyGiftcard', 'removeGiftcard'].map(name => `cart.${name}`);
 
-test('cart is in the props when the host offers every cart action, and keeps its identity across renders', async (t) => {
+test('cart carries each cart action the host offers, is missing when it offers none, and keeps its identity across renders', async (t) => {
   const { calls, send } = startFrame(t);
-  // one cart action short
-  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent', ...CART_ACTIONS.slice(1)] });
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent'] });
   await tick();
   assert.equal('cart' in calls[0][1], false);
-  send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS });
+  // one cart action short
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: CART_ACTIONS.slice(1) });
   await tick();
   send({ type: 'update', props: { value: 'blue' } });
   await tick();
   const [before, after] = calls.slice(-2).map(([, props]) => props);
-  assert.deepEqual(Object.keys(before.cart).map(name => `cart.${name}`), CART_ACTIONS);
+  assert.deepEqual(Object.keys(before.cart).map(name => `cart.${name}`), CART_ACTIONS.slice(1));
   assert.equal('payment' in before, false);
   assert.equal(before.cart, after.cart);
+});
+
+// Only the chosen payment method's button gets submitOrder; every other component keeps the rest of the cart
+test('cart has submitOrder only when the host offers it, and every other cart method without it', async (t) => {
+  const { calls, send } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent', ...CART_ACTIONS] });
+  await tick();
+  assert.deepEqual(Object.keys(calls[0][1].cart).map(name => `cart.${name}`), CART_ACTIONS);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: ['createIntent', 'getIntent', ...CART_ACTIONS, 'cart.submitOrder'] });
+  await tick();
+  assert.deepEqual(Object.keys(calls.at(-1)[1].cart).map(name => `cart.${name}`), [...CART_ACTIONS, 'cart.submitOrder']);
+});
+
+test('cart.submitOrder sends its data to the host and resolves or rejects with its answer', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: [...CART_ACTIONS, 'cart.submitOrder'] });
+  await tick();
+  const { cart } = calls[0][1];
+  const placed = cart.submitOrder({ billing: { wallet: { token: 't1' } } });
+  const refused = cart.submitOrder();
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [
+    ['cart.submitOrder', [{ billing: { wallet: { token: 't1' } } }]],
+    ['cart.submitOrder', []],
+  ]);
+  send({ type: 'reply', call: sentCalls[0].call, result: { number: '1001' } });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'The total changed. Check it and pay again.' });
+  assert.deepEqual(await placed, { number: '1001' });
+  await assert.rejects(refused, /The total changed/);
+});
+
+// The chosen payment method's button asks the checkout before its provider's window opens
+test('checkout.validate is there only when the host offers it, and sends the call and settles with the answer', async (t) => {
+  const { calls, send, posted } = startFrame(t);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: [...CART_ACTIONS, 'cart.submitOrder'] });
+  await tick();
+  assert.equal('checkout' in calls[0][1], false);
+  send({ type: 'init', props: HOST_PROPS, token: null, actions: [...CART_ACTIONS, 'cart.submitOrder', 'checkout.validate'] });
+  await tick();
+  const { checkout } = calls.at(-1)[1];
+  assert.deepEqual(Object.keys(checkout), ['validate']);
+  const ready = checkout.validate();
+  const refused = checkout.validate();
+  await tick();
+  const sentCalls = posted.map(({ message }) => message).filter(message => message.type === 'call');
+  assert.deepEqual(sentCalls.map(({ name, data }) => [name, data]), [['checkout.validate', []], ['checkout.validate', []]]);
+  send({ type: 'reply', call: sentCalls[0].call, result: false });
+  send({ type: 'reply', call: sentCalls[1].call, error: 'The payment method is not the chosen one.' });
+  assert.equal(await ready, false);
+  await assert.rejects(refused, /not the chosen one/);
 });
 
 test('a cart method sends its arguments as a list and settles with the reply', async (t) => {

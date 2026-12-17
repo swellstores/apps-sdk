@@ -35,9 +35,9 @@ const context = await verifySwellContext(request.headers, {
 });
 ```
 
-When an app component makes the request, `context.surface` says where it runs: `'admin'`, `'checkout'` or `'storefront'`. Treat `'storefront'` and `'checkout'` calls like public routes; check `context.surface === 'admin'` before doing anything that only a merchant may do.
+When an app component makes the request, `context.surface` says where it runs: `'admin'`, `'checkout'` or `'storefront'`, and `context.appHost` is the host of your app's own address the call came through (its component frame's origin, `host[:port]`, lowercase). Treat `'storefront'` and `'checkout'` calls like public routes; check `context.surface === 'admin'` before doing anything that only a merchant may do.
 
-On a `'checkout'` call, `context.cartId` is the cart the shopper's checkout addresses and `context.accountId` the signed-in shopper (`undefined` for a guest). Read that cart with the Backend API rather than trusting cart data the browser sends.
+On a `'checkout'` call, `context.cartId` is the cart the shopper's checkout addresses, `context.accountId` the signed-in shopper (`undefined` for a guest) and `context.checkoutHost` the host of the checkout page (custom domains included, `host[:port]`, lowercase). Read that cart with the Backend API rather than trusting cart data the browser sends.
 
 ### Storefront requests
 
@@ -287,10 +287,65 @@ export default function Card({ payment, on, context }: PaymentComponentProps) {
 
 - `extension: { id }` ties the component to an extension of the app's `swell.json`. An object is the new contract; a string is the legacy `swell.app` contract.
 - `targets: [{ id: 'checkout.payment.methods' }]` opts the component into hosted checkout's payment methods place.
-- A payment component declares its props as `PaymentComponentProps`: the props of every component, with a `PaymentContext` as `context` (the `target` place, the `cart` with `account_id`, `currency` and `capture_total`, the selected `method`, and the page's `domain`), `payment`, and `cart`, the cart methods of [Checkout components](#checkout-components). Pass your own cart type as its second generic, `PaymentComponentProps<never, MyCart>`.
+- A payment component declares its props as `PaymentComponentProps`: the props of every component, with a `PaymentContext` as `context` (the `target` place, the `cart` with `account_id`, `currency` and `capture_total`, the selected `method`, and the page's `domain`), `payment`, `cart`, the cart methods of [Checkout components](#checkout-components) (`PaymentCartMethods`), and, in `checkout.payment.button`, `checkout` (`PaymentCheckoutMethods`). Pass your own cart type as its second generic, `PaymentComponentProps<never, MyCart>`.
 - `submit` (data `PaymentSubmitData`) and `redirect` (data `PaymentRedirectData`, after a redirect back to checkout) handlers return `{ billing }` (`PaymentSubmitResult`), which is merged into the cart's billing.
 - `payment.createIntent(data)` and `payment.getIntent(data)` create or read a payment intent through the Swell vault; the account comes from `context.cart.account_id`. The cart in `context` comes from the host page, so when the amount matters, compute or verify it on the server in `create_intent`.
 - Render visible content before opening a modal, so the customer sees the component in the payment methods list.
+
+#### A payment method's own Pay button
+
+A provider's window, such as the Apple Pay or Google Pay sheet, a popup or a passkey prompt, opens only from a click in the document that opens it, so a click on the checkout's Pay button cannot open it in your frame. A method whose payment runs in such a window has its own Pay button: a component in the place `checkout.payment.button`, which stands in place of the checkout's Pay button while the method is chosen and places the order once the shopper confirmed:
+
+```tsx
+import { useState } from 'preact/hooks';
+import type { PaymentComponentProps } from '@swell/apps-sdk/components';
+// The provider's SDK
+import { wallet } from './wallet';
+
+export const config = {
+  extension: { id: 'wallet' },
+  targets: [{ id: 'checkout.payment.button' }],
+};
+
+export default function WalletButton({ cart, checkout, context, readonly }: PaymentComponentProps) {
+  const [busy, setBusy] = useState(false);
+  // Where the browser can't pay with the wallet, the method leaves the list
+  if (!wallet.available(context.domain)) return null;
+  const pay = async () => {
+    // The checkout shows what to fix, as its Pay button does, and answers within the click
+    if (!(await checkout!.validate!())) return;
+    setBusy(true);
+    // Opened in the click handler, with nothing slow before it
+    const session = wallet.open({ amount: context.cart.capture_total, currency: context.cart.currency });
+    try {
+      await cart!.submitOrder!({ billing: { wallet: { token: await session.token } } });
+      session.complete('success');
+    } catch (error) {
+      session.complete('failure', (error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <swell-button size="large" loading={busy} disabled={readonly} onClick={pay}>{context.label}</swell-button>;
+}
+```
+
+- `checkout.payment.button` holds one component per payment method: the app's component whose `extension.id` is the method's and whose `targets` list the place. The merchant doesn't place it; it comes with the method. A method has a component in `checkout.payment.methods` for fields in its option, one in `checkout.payment.button` for its own button, or both.
+- While the method is chosen, its button stands where the checkout's Pay button is, at that button's width, between the total and the legal text. The button components of the other methods stay mounted with no height, so a component that renders nothing, in either place, takes its method out of the list.
+- `context.label` is the text of the checkout's Pay button, such as `Pay $25.00`, in the shopper's language. In a component that uses the UI kit (see [Using the host's UI kit](#using-the-hosts-ui-kit)), `<swell-button size="large" loading={busy} disabled={readonly}>{context.label}</swell-button>` looks like the checkout's Pay button. `readonly` is true while the checkout loads or a payment runs.
+- `cart.submitOrder({ billing })` places the order as the checkout's Pay button does: the checkout checks its form, saves the cart, recalculates it, merges `billing` into the cart's billing as it merges a `submit` handler's result, and places the order. It resolves with the placed order (`CheckoutOrder`) and rejects with the checkout's message, such as a field error or an unfinished step, which the checkout shows as well; with `The total changed. Check it and pay again.` when the amount due changed since the component last rendered, which then renders with the new cart; or with the order's error. A provider's redirect, an asynchronous payment and the order page follow as after the checkout's Pay.
+- `checkout.validate()` checks, as the checkout's Pay button does first, whether the checkout could place the order now, as far as the page knows without the server. It resolves with `true`, or with `false` once the checkout showed the shopper what to fix as a press of Pay shows it: the field errors, the step's message, or an unfinished earlier step, which opens. It answers `false` while an order is being placed. Call it in the button's click handler before the provider's window opens: the window opens only while the click's activation lasts, and the answer comes over `postMessage` in milliseconds. The server's checks, such as a total that changed, still run in `cart.submitOrder`. With Stripe's Express Checkout Element, whose `click` handler has 1 second to open the sheet:
+
+  ```tsx
+  expressCheckout.on('click', async (event) => {
+    if (await checkout!.validate!()) event.resolve();
+    else event.reject();
+  });
+  ```
+
+- Only the chosen method's button component gets `submitOrder` and `checkout.validate`, and a second `submitOrder` while one runs rejects; a call from a method that is no longer chosen rejects. Components the merchant placed and the components in `checkout.payment.methods` get the other cart methods only.
+- A return from the provider's page reaches the method's button component as `redirect`, when the method has one.
+- The classic checkout leaves out the methods that have a component in `checkout.payment.button`.
 
 ### Checkout components
 
@@ -380,7 +435,7 @@ The `context` you pass to `mount` and `update` leaves out `domain`, and its type
 
 Pass `ui: { config }` to `mount` with the config your page gives Swell UI (a plain, structured-cloneable object), and update it when it changes. Components that use the kit apply it in their frames; others ignore it.
 
-Pass `actions` to `mount` to offer host actions. The actions `cart.<method>` reach a component as `props.cart.<method>(...)` once you offer every method of `CheckoutCartMethods`, and get the method's arguments as a list: `cart.updateItem` gets `[id, item]`. Components reach an action without a namespace only with the deprecated `call(name, data)`. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
+Pass `actions` to `mount` to offer host actions. The actions `cart.<method>` reach a component as `props.cart.<method>(...)` and get the method's arguments as a list: `cart.updateItem` gets `[id, item]`, `cart.submitOrder` gets `[{ billing }]`. `props.cart` holds the methods you offer and is missing when you offer none: offer every method of `CheckoutCartMethods`, and `cart.submitOrder` to the chosen payment method's button component only. The action `checkout.validate` reaches that component as `props.checkout.validate()`, and `props.checkout` is missing when you don't offer it. Components reach an action without a namespace only with the deprecated `call(name, data)`. Payment components get the built-in `createIntent` and `getIntent` as `payment.createIntent(data)` and `payment.getIntent(data)`, served by the Swell vault at `vaultUrl` (default `https://vault.schema.io`). Set `vaultUrl` in `createComponents` to use another vault.
 
 Props and event data must be structured-cloneable. Props that cannot be cloned fire `error`, and at mount they also reject `ready`; event data that cannot be cloned rejects that `emit` call.
 
