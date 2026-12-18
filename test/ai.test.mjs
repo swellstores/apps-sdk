@@ -55,6 +55,38 @@ test('gateway errors reject as SwellError with the status and Swell code', async
   await assert.rejects(ai.status(), error => error.status === 302 && /302/.test(error.message));
 });
 
+test('a kept-alive answer: asked for on messages and images, and an error that ends it rejects with its status', async () => {
+  const seen = [];
+  let calls = 0;
+  const late = (status, type) => `   ${JSON.stringify({ type: 'error', error: { type, message: 'Late', code: type, status } })}`;
+  globalThis.fetch = async (url, init) => {
+    calls += 1;
+    seen.push([new URL(url).pathname, new Headers(init.headers).get('Swell-AI-Keep-Alive')]);
+    return new Response(late(529, 'overloaded_error'), { headers: { 'Content-Type': 'application/json' } });
+  };
+  // A late 529 is repeated like a 529 status would be
+  await assert.rejects(createAI({ ...options, retries: 2 }).messages.create({ model: 'swell-data', max_tokens: 1, messages: [] }),
+    error => error instanceof SwellError && error.status === 529 && error.code === 'overloaded_error' && error.message === 'Late');
+  assert.equal(calls, 3);
+  assert.ok(seen.every(([path, keep]) => path.endsWith('/messages') && keep === '1'));
+
+  // A late refusal is not
+  calls = 0;
+  globalThis.fetch = async () => { calls += 1; return new Response(late(400, 'invalid_request_error')); };
+  await assert.rejects(createAI({ ...options, retries: 2 }).images.create({ model: 'swell-image', prompt: 'x' }), error => error.status === 400);
+  assert.equal(calls, 1);
+
+  // Other calls don't ask for it
+  seen.length = 0;
+  globalThis.fetch = async (url, init) => { seen.push(new Headers(init.headers).get('Swell-AI-Keep-Alive')); return new Response('{}'); };
+  await createAI(options).status();
+  assert.deepEqual(seen, [null]);
+
+  globalThis.fetch = async () => new Response(`  ${JSON.stringify({ content: [{ type: 'text', text: 'Late' }], stop_reason: 'end_turn', swell: { task: 'data', model: 'm' } })}`);
+  const message = await createAI(options).messages.create({ model: 'swell-data', max_tokens: 1, messages: [] });
+  assert.equal(message.content[0].text, 'Late');
+});
+
 test('messages.stream yields each event across chunk boundaries, ending with swell', async () => {
   const events = [
     ['message_start', { type: 'message_start', message: { content: [] } }],
