@@ -14,6 +14,7 @@ const MODES: readonly unknown[] = ['live', 'preview', 'editor'];
 const HOST_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$/;
 // An app's id as Swell writes host_app (an app slug)
 const APP_SLUG_RE = /^[a-z0-9_-]{1,64}$/;
+const JTI_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // An IPv4 or IPv6 address as Swell writes client_ip (shape only: the claim is signed)
 const IP_RE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:.]{2,45})$/;
 
@@ -51,6 +52,17 @@ export interface SwellRequestContext {
   readonly checkoutHost?: string;
   /** The host of the app's own address the component's request came through, on a component's request. */
   readonly appHost?: string;
+  /**
+   * True on a write (any method but GET and HEAD) the storefront app proxy forwarded after checking it came from the
+   * storefront's own pages (its exact origin): another site can't make a shopper's browser send it. See isStorefrontWrite.
+   */
+  readonly sameOrigin?: true;
+  /**
+   * The form token the write carried (X-App-Form-Token, from the storefront's GET /.swell/form-token), checked by the
+   * gateway: `jti` is unique to that token, so a write that must happen once keeps each jti's answer and returns it
+   * again for a repeat. Set only on a same-origin write that sent a valid token.
+   */
+  readonly form?: Readonly<{ jti: string; iat: number }>;
   /** The storefront's deployment mode on a storefront request. */
   readonly mode?: SwellStorefrontMode;
   /**
@@ -188,6 +200,13 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
     if (payload.mode != null && !MODES.includes(payload.mode)) throw invalidContext();
     if (payload.client_ip != null && (typeof payload.client_ip !== 'string' || !IP_RE.test(payload.client_ip))) throw invalidContext();
     if (payload.host_app != null && (typeof payload.host_app !== 'string' || !APP_SLUG_RE.test(payload.host_app))) throw invalidContext();
+    if (payload.same_origin != null && typeof payload.same_origin !== 'boolean') throw invalidContext();
+    let form: Readonly<{ jti: string; iat: number }> | undefined;
+    if (payload.form != null) {
+      const f = payload.form as { jti?: unknown; iat?: unknown };
+      if (typeof f !== 'object' || typeof f.jti !== 'string' || !JTI_RE.test(f.jti) || typeof f.iat !== 'number' || !Number.isFinite(f.iat)) throw invalidContext();
+      form = Object.freeze({ jti: f.jti, iat: f.iat });
+    }
     let storeUser: Readonly<StoreUser> | null = null;
     if (payload.admin !== null) {
       object(payload.admin);
@@ -208,6 +227,8 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
       mode: (payload.mode as SwellStorefrontMode | null | undefined) ?? undefined,
       clientIp: (payload.client_ip as string | null | undefined) ?? undefined,
       hostApp: (payload.host_app as string | null | undefined) ?? undefined,
+      ...(payload.same_origin === true ? { sameOrigin: true as const } : {}),
+      ...(form ? { form } : {}),
       apiHost: validateUrl(payload.api_host, 'api_host'), adminUrl: validateUrl(payload.admin_url, 'admin_url'),
       accessToken: headers.get('Swell-Access-Token') ?? undefined,
       publicKey: headers.get('Swell-Public-Key') ?? undefined,
@@ -239,4 +260,12 @@ export async function verifySwellContext(headers: HeaderReader, options: VerifyS
  */
 export function isStorefrontRequest(context: SwellRequestContext): boolean {
   return context.surface === 'storefront' && typeof context.storefrontId === 'string' && context.storefrontId.length > 0;
+}
+
+/**
+ * True for a storefront request that changes something and came from the storefront's own pages: isStorefrontRequest,
+ * and the app proxy checked its origin (`sameOrigin`). Refuse a state-changing storefront route unless it is true.
+ */
+export function isStorefrontWrite(context: SwellRequestContext): boolean {
+  return isStorefrontRequest(context) && context.sameOrigin === true;
 }
