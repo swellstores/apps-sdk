@@ -151,8 +151,10 @@ const LIST_PICKER_TYPES = new Set(['products', 'categories', 'records']);
 const COLLECTION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
 // The store's own models: Swell answers apps/<app>/<name> with one of these when the app has no collection of that name.
 // The platform's list (schema-api-server api/admin/features/apps/storefront-embeds.js): the com API's models, the reserved
-// models (events, notifications, settings) and the legacy com models still deployed (blogs, downloads, pages, webhooks)
-const STANDARD_COLLECTIONS = new Set(['accounts', 'adsignals', 'async', 'attributes', 'base', 'blogs', 'carts', 'categories', 'contacts', 'content', 'coupons', 'credits', 'downloads', 'events', 'giftcards', 'invoices', 'notifications', 'orders', 'pages', 'payments', 'products', 'promotions', 'purchaselinks', 'redirects', 'reportslices', 'returns', 'settings', 'shipments', 'smsmessages', 'subscriptions', 'visitors', 'webhooks']);
+// models (events, notifications, settings), the content models (content_<name>) and the legacy com models still deployed
+// (blogs, downloads, pages, webhooks). The platform also refuses the store's custom models and other deployed models at push,
+// which no list here can know
+const STANDARD_COLLECTIONS = new Set(['accounts', 'adsignals', 'async', 'attributes', 'base', 'blogs', 'carts', 'categories', 'contacts', 'content', 'content_blog-categories', 'content_blogs', 'content_pages', 'coupons', 'credits', 'downloads', 'events', 'giftcards', 'invoices', 'notifications', 'orders', 'pages', 'payments', 'products', 'promotions', 'purchaselinks', 'redirects', 'reportslices', 'returns', 'settings', 'shipments', 'smsmessages', 'subscriptions', 'visitors', 'webhooks']);
 const PROP_ID_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const ICON_RE = /^[a-z0-9-]{1,40}$/;
 const FRONTEND_LINK = 'frontend://';
