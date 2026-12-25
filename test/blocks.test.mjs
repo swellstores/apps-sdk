@@ -500,9 +500,9 @@ async function failing(t, list, { html = block('{}', 'block_demo/card'), options
 const CARDS = () => Response.json({ settings: {}, components: [{ name: 'Card', src: `${ORIGIN}/.swell/components/Card?v=1` }] });
 
 test('a component block that can\'t start is tried again after 5, 20, 80 and 320 seconds, then no more: its component is gone, or the list can\'t be read', async (t) => {
-  for (const [name, list, lists] of [
-    ['gone', () => Response.json({ settings: {}, components: [] }), 1],
-    ['unreadable', () => new Response('', { status: 500 }), 5],
+  for (const [name, list] of [
+    ['gone', () => Response.json({ settings: {}, components: [] })],
+    ['unreadable', () => new Response('', { status: 500 })],
   ]) {
     await t.test(name, async (t) => {
       const { asked, wait, element, win } = await failing(t, list);
@@ -514,13 +514,22 @@ test('a component block that can\'t start is tried again after 5, 20, 80 and 320
         tries.push(asked.attempts);
       }
       assert.deepEqual(tries, [1, 2, 2, 3, 3, 4, 4, 5, 5]);
-      assert.equal(asked.lists, lists);
+      assert.equal(asked.lists, 5, 'the list is read again each time');
       // the page still changes, and nothing brings it back
       win.document.body.insertAdjacentHTML('beforeend', '<p>More</p>');
       await wait(1);
       assert.equal(asked.attempts, 5);
     });
   }
+});
+
+test('a component missing while its app updates shows on a later try, once the app\'s list has it', async (t) => {
+  let updated = false;
+  const { wait, element, say } = await failing(t, () => (updated ? CARDS() : Response.json({ settings: {}, components: [] })));
+  updated = true;
+  await wait(5);
+  await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.ok(element().hasAttribute('data-app-frame-ready'));
 });
 
 test('a component block whose frame loads and then fails waits too, and shows when a later try works', async (t) => {

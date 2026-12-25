@@ -583,7 +583,8 @@ export interface BlockRuntime {
   (): void;
   /**
    * The page changed under its blocks: a shopper picked another option (`page.selection`). Each mounted block whose own
-   * page differs is told, and blocks mounted later start with it. Takes what the `page` option takes.
+   * page differs is told, and blocks mounted later start with it. Takes what the `page` option takes; a mounted block
+   * for which that is undefined keeps the page it has.
    */
   setPage(page: BlockPageOption | undefined): void;
 }

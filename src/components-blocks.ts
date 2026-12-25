@@ -66,7 +66,8 @@ export function startComponentBlocks(options: ComponentBlocksOptions): BlockRunt
   const ready = options.readyAttribute ?? 'data-app-frame-ready';
   const frameClass = options.frameClass ?? 'swell-app-frame';
   const selector = `[${attribute}][data-app-props]`;
-  const components = createComponents({ storeId: options.storeId, publicKey: options.publicKey, url: options.url, getToken: options.getToken });
+  const list = () => createComponents({ storeId: options.storeId, publicKey: options.publicKey, url: options.url, getToken: options.getToken });
+  let components = list();
   const mounted = new Map<HTMLElement, { props: string; handle: ComponentHandle<unknown>; frame: HTMLElement; page?: BlockPageContext }>();
   let current = options.page;
   const pageOf = (el: Element) => (typeof current === 'function' ? current(el) : current);
@@ -102,6 +103,7 @@ export function startComponentBlocks(options: ComponentBlocksOptions): BlockRunt
     if (tries < RETRIES) {
       entry.timer = setTimeout(() => {
         entry.waiting = false;
+        components = list(); // which reads the app's list again: a component missing while its app updates is back in it
         scan();
       }, RETRY_MS * 4 ** tries);
     }
