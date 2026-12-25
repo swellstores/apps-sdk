@@ -507,14 +507,21 @@ startComponentBlocks({
   url: `${location.origin}/your-components`,
   getToken: (app) => fetch(`/.swell/component-token?app=${app}`).then((r) => r.json()),
   blocks: { 'my_app/gift_card': { component: 'GiftCardForm', title: 'Gift card' } },
-  storefront: { storeId, storefrontId, mode: 'live' },
+  storefront: { storeId, storefrontId, locale: 'en-US', mode: 'live' },
   page: { type: 'product', id: productId },
 });
 ```
 
-`startBlockRegistry` makes `window.SwellAppBlocks` an object whose `push` registers an app's blocks (registrations pushed before it starts count too). It mounts each block on every matching element, now and when one is added later (a cart drawer), once per element; it cleans up when the element leaves the page, and cleans up and mounts again when its props change. It ignores apps the page didn't load and a second registration of an app. Each mount gets `{ props, app, block, storefront, proxy, page }`, `proxy` being the app proxy's path on the page's origin and `page` the `page` option: `{ type, id? }`, the page type (`BLOCK_PAGES`) and, on a product, category, content page or blog post page, its record's id. Pass a function of the mount element instead to tell a cart drawer's blocks `{ type: 'cart' }`.
+`startBlockRegistry` makes `window.SwellAppBlocks` an object whose `push` registers an app's blocks (registrations pushed before it starts count too). It mounts each block on every matching element, now and when one is added later (a cart drawer), once per element; it cleans up when the element leaves the page, and cleans up and mounts again when its props change. It ignores apps the page didn't load and a second registration of an app. Each mount gets `{ props, app, block, storefront, proxy, page, onPageChange }`, `proxy` being the app proxy's path on the page's origin and `page` the `page` option: `{ type, id?, selection? }`, the page type (`BLOCK_PAGES`) and, on a product, category, content page or blog post page, its record's id. Pass a function of the mount element instead to tell a cart drawer's blocks `{ type: 'cart' }`.
 
-`startComponentBlocks` mounts each `component` block's App Component in a frame on its app's origin, with the block's props as `params` and `{ storefront, tokens, page }` as `context` (`tokens`: the element's `--swell-*` theme properties, listed in `BLOCK_TOKENS`; `page`: its `page` option, which takes the same value or function as the registry's). It sets `data-app-frame-ready` on the element once the frame is ready, so your CSS can hide the fallback, and unmounts the frame when the element leaves. Both return a function that stops them, and take `attribute` for a host whose elements name their block in another attribute.
+On a product page with options, tell the blocks what the shopper has picked with `page.selection`: `{ variant_id?, options: [{ id, value_id, name?, value? }] }`, the picked values alone. Leave out text options: what a shopper typed isn't the blocks' to read. Both runtimes return a function with `setPage(page)`; call it with the whole new page each time the shopper picks another value. A `script` block hears of it through `context.onPageChange((page) => …)`, which returns a function that stops it, and a component renders again with the new `context.page`. A block whose own page is the same, such as one in a cart drawer, hears nothing.
+
+```ts
+const scripts = startBlockRegistry({ …, page: { type: 'product', id: productId, selection } });
+form.addEventListener('change', () => scripts.setPage({ type: 'product', id: productId, selection: readSelection(form) }));
+```
+
+`startComponentBlocks` mounts each `component` block's App Component in a frame on its app's origin, with the block's props as `params` and `{ storefront, tokens, page }` as `context` (`tokens`: the element's `--swell-*` theme properties, listed in `BLOCK_TOKENS`; `page`: its `page` option, which takes the same value or function as the registry's). It sets `data-app-frame-ready` on the element once the frame is ready, so your CSS can hide the fallback, and unmounts the frame when the element leaves. The component's `locale` is `storefront.locale`, and its `theme` the `theme` option: `'light'` (the default) or `'dark'`, or a function of the mount element when some sections are dark. A block that can't start (its app no longer has the component, the list or the frame can't be reached, the component fails as it loads) keeps its fallback and is tried again after 5, 20, 80 and 320 seconds, then not until its props change or the page loads again. Both return a function that stops them, and take `attribute` for a host whose elements name their block in another attribute.
 
 ## API reference
 
