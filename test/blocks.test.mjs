@@ -454,3 +454,121 @@ test('startComponentBlocks passes each block its page as context.page, from the 
   await flush();
   assert.deepEqual(await contextOf(none), [undefined], 'no page option: no page in the context');
 });
+
+// ---- A component block that can't start ----
+
+// Its frames, with the app's list answered by `list()`; attempts counts the times the block was mounted. A restart without a
+// pause never leaves the microtask queue once the list is known, so past 50 attempts the document refuses to make a frame.
+async function failing(t, list, { html = block('{}', 'block_demo/card'), options = {} } = {}) {
+  const nativeFetch = globalThis.fetch;
+  const asked = { lists: 0, attempts: 0 };
+  globalThis.fetch = async () => { asked.lists++; return list(); };
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const win = page(t, html);
+  const create = win.document.createElement.bind(win.document);
+  win.document.createElement = (name) => {
+    if (name === 'div' && ++asked.attempts > 50) throw new Error('restarted without a pause');
+    return create(name);
+  };
+  const flush = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = startComponentBlocks({
+    storeId: STORE, publicKey: 'host', url: 'https://shop.test/__site/components', getToken: async () => ({ token: 't', expires: Date.now() / 1000 + 600 }),
+    blocks: { 'block_demo/card': { component: 'Card', title: 'Demo card' } }, storefront: STOREFRONT, document: win.document, ...options,
+  });
+  t.after(stop);
+  await flush();
+  const wait = async (seconds) => { t.mock.timers.tick(seconds * 1000); await flush(); };
+  const element = () => win.document.querySelector('[data-app-block="block_demo/card"]');
+  const frame = () => win.document.querySelector('iframe');
+  // the frame says something to its host, as its component would
+  const say = async (...messages) => {
+    const iframe = frame();
+    const channel = new URL(iframe.src).searchParams.get('channel');
+    const frameWindow = iframe.said ??= { sent: [], postMessage(data) { this.sent.push(unwrap(structuredClone(data), channel)); } };
+    Object.defineProperty(iframe, 'contentWindow', { value: frameWindow, configurable: true });
+    for (const message of messages) {
+      win.dispatchEvent(new win.MessageEvent('message', { data: wrap(channel, message), origin: ORIGIN, source: frameWindow }));
+      await flush();
+    }
+    return frameWindow.sent;
+  };
+  return { win, asked, wait, element, frame, say, flush, stop };
+}
+const CARDS = () => Response.json({ settings: {}, components: [{ name: 'Card', src: `${ORIGIN}/.swell/components/Card?v=1` }] });
+
+test('a component block that can\'t start is tried again after 5, 20, 80 and 320 seconds, then no more: its component is gone, or the list can\'t be read', async (t) => {
+  for (const [name, list, lists] of [
+    ['gone', () => Response.json({ settings: {}, components: [] }), 1],
+    ['unreadable', () => new Response('', { status: 500 }), 5],
+  ]) {
+    await t.test(name, async (t) => {
+      const { asked, wait, element, win } = await failing(t, list);
+      assert.equal(asked.attempts, 1, 'once, not in a loop');
+      assert.equal(element().textContent, 'fallback');
+      const tries = [];
+      for (const seconds of [4, 1, 19, 1, 79, 1, 319, 1, 86400]) {
+        await wait(seconds);
+        tries.push(asked.attempts);
+      }
+      assert.deepEqual(tries, [1, 2, 2, 3, 3, 4, 4, 5, 5]);
+      assert.equal(asked.lists, lists);
+      // the page still changes, and nothing brings it back
+      win.document.body.insertAdjacentHTML('beforeend', '<p>More</p>');
+      await wait(1);
+      assert.equal(asked.attempts, 5);
+    });
+  }
+});
+
+test('a component block whose frame loads and then fails waits too, and shows when a later try works', async (t) => {
+  const { asked, wait, element, frame, say } = await failing(t, CARDS);
+  const broken = async () => {
+    await say({ type: 'hello', themes: true }, { type: 'error', message: 'Component not found' });
+  };
+  await broken();
+  assert.deepEqual([asked.attempts, frame()], [1, null]);
+  await wait(5);
+  assert.ok(frame(), 'tried again after 5 seconds');
+  await broken();
+  await wait(19);
+  assert.equal(frame(), null, 'and then after 20');
+  await wait(1);
+  await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.ok(element().hasAttribute('data-app-frame-ready'));
+  // an error after it rendered leaves it in place
+  await say({ type: 'error', message: 'late' });
+  await wait(1000);
+  assert.deepEqual([asked.attempts, element().hasAttribute('data-app-frame-ready')], [3, true]);
+});
+
+test('a waiting component block starts at once with new props, and stays with its host\'s own pause', async (t) => {
+  const { asked, wait, element } = await failing(t, () => Response.json({ settings: {}, components: [] }));
+  element().setAttribute('data-app-props', '{"a":1}');
+  await wait(0);
+  assert.equal(asked.attempts, 2);
+  // a host that holds a failed block itself takes the props away and puts them back after its own pause
+  for (const [seconds, attempts] of [[5.01, 3], [20.01, 4], [80.01, 5], [320.01, 6]]) {
+    element().removeAttribute('data-app-props');
+    await wait(seconds);
+    assert.equal(asked.attempts, attempts - 1, 'nothing while it is held');
+    element().setAttribute('data-app-props', '{"a":1}');
+    await wait(0);
+    assert.equal(asked.attempts, attempts);
+  }
+});
+
+test('a component block gets the storefront\'s language, and the theme its host names', async (t) => {
+  const props = async (t, options) => {
+    const { say } = await failing(t, CARDS, { options });
+    return (await say({ type: 'hello', themes: true }))[0].props;
+  };
+  await t.test('named', async (t) => {
+    const { locale, theme } = await props(t, { storefront: { ...STOREFRONT, locale: 'es' }, theme: (el) => (el.closest('body') ? 'dark' : 'light') });
+    assert.deepEqual([locale, theme], ['es', 'dark']);
+  });
+  await t.test('not named', async (t) => {
+    const { locale, theme } = await props(t, {});
+    assert.deepEqual([locale, theme], ['en', 'light']);
+  });
+});
