@@ -327,7 +327,9 @@ test('the registry takes an app\'s earlier push, mounts its blocks once with the
   win.SwellAppBlocks = [{ app: 'block_demo', blocks: { banner: { mount(el, context) { calls.push(['mount', el.getAttribute('data-app-block'), context]); return () => calls.push(['cleanup']); } } } }];
   const stop = startBlockRegistry({ apps: ['block_demo'], storefront: STOREFRONT, document: win.document });
   t.after(stop);
-  assert.deepEqual(calls, [['mount', 'block_demo/banner', { props: { message: 'Hi' }, app: 'block_demo', block: 'banner', storefront: STOREFRONT, proxy: '/.swell/apps/block_demo' }]]);
+  const { onPageChange, ...context } = calls[0][2];
+  assert.equal(typeof onPageChange, 'function');
+  assert.deepEqual([calls[0].slice(0, 2), context], [['mount', 'block_demo/banner'], { props: { message: 'Hi' }, app: 'block_demo', block: 'banner', storefront: STOREFRONT, proxy: '/.swell/apps/block_demo' }]);
   // a block added later (a cart drawer) mounts; the page scanning again mounts nothing twice
   win.document.body.insertAdjacentHTML('beforeend', block('{"message":"Drawer"}'));
   await flush();
@@ -571,4 +573,56 @@ test('a component block gets the storefront\'s language, and the theme its host 
     const { locale, theme } = await props(t, {});
     assert.deepEqual([locale, theme], ['en', 'light']);
   });
+});
+
+// ---- What a shopper picked ----
+
+const PICKED = (size, variant) => ({ type: 'product', id: '6af7ca9ff010af00114f4200', selection: { ...(variant ? { variant_id: variant } : {}), options: [{ id: 'size', value_id: size, name: 'Size', value: size.toUpperCase() }] } });
+
+test('setPage tells each mounted script block its new page, once per change; a block in the drawer, one that left and one that stopped listening hear nothing', async (t) => {
+  const win = page(t, `${block()}${block('{"message":"Off"}')}<aside data-drawer>${block('{"message":"Drawer"}')}</aside>`);
+  const heard = [];
+  const contexts = [];
+  const errors = [];
+  const original = console.error;
+  console.error = (e) => errors.push(String(e));
+  t.after(() => { console.error = original; });
+  const inPage = (p) => (el) => (el.closest('[data-drawer]') ? { type: 'cart' } : p);
+  const stop = startBlockRegistry({ apps: ['block_demo'], storefront: STOREFRONT, document: win.document, page: inPage(PICKED('s', 'v1')) });
+  t.after(stop);
+  win.SwellAppBlocks.push({ app: 'block_demo', blocks: { banner: { mount(el, context) {
+    contexts.push(context);
+    context.onPageChange(() => { if (context.props.message === 'Hi') throw new Error('one bad handler'); });
+    const off = context.onPageChange((p) => heard.push([context.props.message, p.selection?.options[0].value_id, context.page === p]));
+    if (context.props.message === 'Off') off();
+  } } } });
+  assert.deepEqual(contexts.map((c) => c.page.selection?.variant_id), ['v1', 'v1', undefined]);
+  stop.setPage(inPage(PICKED('s', 'v1')));
+  assert.deepEqual(heard, [], 'the same choice');
+  stop.setPage(inPage(PICKED('m', 'v2')));
+  assert.deepEqual(heard, [['Hi', 'm', true]]);
+  assert.deepEqual(errors, ['Error: one bad handler']);
+  // a block added later starts with the choice as it is now
+  win.document.body.insertAdjacentHTML('beforeend', block('{"message":"Late"}'));
+  await flush();
+  assert.equal(contexts[3].page.selection.variant_id, 'v2');
+  win.document.body.firstElementChild.remove();
+  await flush();
+  stop.setPage(inPage(PICKED('l')));
+  assert.deepEqual(heard.slice(1), [['Late', 'l', true]]);
+  assert.equal('variant_id' in contexts[3].page.selection, false);
+});
+
+test('setPage renders a component block again with its new page: before its frame starts, and after', async (t) => {
+  const { stop, say, frame } = await failing(t, CARDS, { options: { page: PICKED('s', 'v1') } });
+  stop.setPage(PICKED('m', 'v2'));
+  const sent = await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.equal(sent.length > 0 && sent[0].props.context.page.selection.variant_id, 'v2');
+  const before = sent.length;
+  stop.setPage(PICKED('m', 'v2'));
+  assert.equal(sent.length, before, 'the same choice');
+  stop.setPage(PICKED('l', 'v3'));
+  const update = sent.slice(before).find((m) => m.type === 'update');
+  assert.deepEqual(update.props.context, { storefront: STOREFRONT, tokens: {}, page: PICKED('l', 'v3') });
+  assert.ok(frame(), 'the same frame');
 });

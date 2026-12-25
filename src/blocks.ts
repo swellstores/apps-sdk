@@ -528,6 +528,27 @@ export interface BlockPageContext {
   type: BlockPage;
   /** The record's id on a product, category, content page or blog post page. */
   id?: string;
+  /**
+   * On a product page with options to pick: what the shopper has picked in the page's product form, kept up to date
+   * (`onPageChange`, or a component's next render). Absent elsewhere, in an editor, and from a host that doesn't say.
+   */
+  selection?: BlockSelection;
+}
+
+/** The options picked on a product page: the choice alone, never what a shopper typed (a name to engrave) or who they are. */
+export interface BlockSelection {
+  /** The variant with exactly these values; absent while no variant matches, or the product has none. */
+  variant_id?: string;
+  /** Each option with a value picked, in the form's order; an option waiting for its choice, or a box left unticked, isn't listed. */
+  options: readonly BlockSelectedOption[];
+}
+export interface BlockSelectedOption {
+  /** The option's id, and its picked value's (the value's name when it has no id). */
+  id: string;
+  value_id: string;
+  /** Their names in the page's language, when the host knows them. */
+  name?: string;
+  value?: string;
 }
 
 export interface BlockMountContext {
@@ -541,11 +562,30 @@ export interface BlockMountContext {
   publicKey?: string;
   /** The page the block is on; a block in a cart drawer gets `{ type: 'cart' }`. Absent when the host doesn't say. */
   page?: BlockPageContext;
+  /**
+   * Calls the handler with the block's `page` each time it changes while the block is mounted: a shopper picking another
+   * option on a product page (`page.selection`). `context.page` is the new one by then too. Returns a function that
+   * removes the handler; a block that leaves the page loses its handlers by itself. Absent from an older host.
+   */
+  onPageChange?(handler: (page: BlockPageContext) => void): () => void;
 }
 
 export interface BlockRegistration {
   app: string;
   blocks: Record<string, { mount(element: HTMLElement, context: BlockMountContext): void | (() => void) }>;
+}
+
+/** The page each block is on: one for the whole page, or a function of the mount element. */
+export type BlockPageOption = BlockPageContext | ((element: Element) => BlockPageContext | undefined);
+
+/** What starting the blocks returns: call it to stop them and clean every block up. */
+export interface BlockRuntime {
+  (): void;
+  /**
+   * The page changed under its blocks: a shopper picked another option (`page.selection`). Each mounted block whose own
+   * page differs is told, and blocks mounted later start with it. Takes what the `page` option takes.
+   */
+  setPage(page: BlockPageOption | undefined): void;
 }
 
 export interface BlockRegistryOptions {
@@ -557,7 +597,7 @@ export interface BlockRegistryOptions {
    * The page each block is on: one for the whole page, or a function of the mount element (a cart drawer's blocks get
    * `{ type: 'cart' }`). Mounts get no `page` when it's absent or the function returns undefined.
    */
-  page?: BlockPageContext | ((element: Element) => BlockPageContext | undefined);
+  page?: BlockPageOption;
   /** The mount element's id attribute (default `data-app-block`; the props are always in `data-app-props`). */
   attribute?: string;
   /** The document (default: the global one). */
@@ -574,9 +614,10 @@ declare global {
  * Starts the page's block registry: `window.SwellAppBlocks` becomes an object whose `push` registers an app's blocks
  * (an array an app script pushed to before is registered too). Each registered block mounts on every matching element
  * now and added later, once per element; its cleanup runs when the element leaves the page, and when its props change
- * (the block then mounts again). Returns a function that stops the registry and cleans up every block.
+ * (the block then mounts again). Returns a function that stops the registry and cleans up every block, with `setPage` for
+ * a page that changes under its blocks.
  */
-export function startBlockRegistry(options: BlockRegistryOptions): () => void {
+export function startBlockRegistry(options: BlockRegistryOptions): BlockRuntime {
   const doc = options.document ?? document;
   const win = doc.defaultView as (Window & typeof globalThis) | null;
   if (!win) throw new Error('startBlockRegistry needs a document with a window');
@@ -584,12 +625,16 @@ export function startBlockRegistry(options: BlockRegistryOptions): () => void {
   const selector = `[${attribute}][data-app-props]`;
   const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
   const registered: Record<string, BlockRegistration['blocks']> = Object.create(null);
-  // each mounted element: the props it mounted with and its cleanup
-  const mounted = new Map<Element, { props: string; cleanup?: () => void }>();
+  // each mounted element: the props it mounted with, its cleanup, its context and who waits for a new page
+  interface Mounted { props: string; cleanup?: () => void; context?: BlockMountContext; handlers: Set<(page: BlockPageContext) => void> }
+  const mounted = new Map<Element, Mounted>();
+  let current = options.page;
+  const pageOf = (el: Element) => (typeof current === 'function' ? current(el) : current);
 
   const cleanup = (el: Element) => {
     const m = mounted.get(el);
     mounted.delete(el);
+    m?.handlers.clear();
     if (m?.cleanup) {
       try {
         m.cleanup();
@@ -617,14 +662,19 @@ export function startBlockRegistry(options: BlockRegistryOptions): () => void {
       return;
     }
     if (!isObj(props)) return;
-    const entry: { props: string; cleanup?: () => void } = { props: raw };
+    const entry: Mounted = { props: raw, handlers: new Set() };
     mounted.set(el, entry);
     try {
-      const page = typeof options.page === 'function' ? options.page(el) : options.page;
-      const off = definition.mount(el as HTMLElement, {
+      const page = pageOf(el);
+      entry.context = {
         props, app, block, storefront: options.storefront, proxy: `/.swell/apps/${app}`,
         ...(options.publicKey ? { publicKey: options.publicKey } : {}), ...(page ? { page } : {}),
-      });
+        onPageChange(handler) {
+          if (mounted.get(el) === entry) entry.handlers.add(handler);
+          return () => void entry.handlers.delete(handler);
+        },
+      };
+      const off = definition.mount(el as HTMLElement, entry.context);
       if (typeof off === 'function') entry.cleanup = off;
     } catch (e) {
       console.error(e);
@@ -645,8 +695,25 @@ export function startBlockRegistry(options: BlockRegistryOptions): () => void {
   if (Array.isArray(queued)) queued.forEach(add);
   const observer = new win.MutationObserver(scan);
   observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-app-props', attribute] });
-  return () => {
+  const stop = () => {
     observer.disconnect();
     for (const el of [...mounted.keys()]) cleanup(el);
   };
+  return Object.assign(stop, {
+    setPage(page: BlockPageOption | undefined) {
+      current = page;
+      for (const [el, { context, handlers }] of [...mounted]) {
+        const next = pageOf(el);
+        if (!next || !context || JSON.stringify(next) === JSON.stringify(context.page)) continue;
+        context.page = next;
+        for (const handler of [...handlers]) {
+          try {
+            handler(next);
+          } catch (e) {
+            console.error(e);
+          }
+        }
+      }
+    },
+  });
 }

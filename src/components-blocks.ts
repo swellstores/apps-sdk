@@ -6,7 +6,7 @@
 // reached, it fails as it loads) is tried again after RETRY_MS and longer each time, RETRIES times, then not until its props
 // change or the page loads again: taking its frame away is itself a change of the page the host sees.
 import { createComponents } from './components-client.js';
-import type { BlockPageContext } from './blocks.js';
+import type { BlockPageContext, BlockPageOption, BlockRuntime } from './blocks.js';
 import type { ComponentHandle } from './components-host.js';
 import type { ComponentTheme, ComponentToken } from './components-types.js';
 
@@ -36,7 +36,7 @@ export interface ComponentBlocksOptions {
    * page, its record's id. A function of the mount element tells a cart drawer's blocks apart (`{ type: 'cart' }`).
    * Components get no `page` when it's absent or the function returns undefined.
    */
-  page?: BlockPageContext | ((element: Element) => BlockPageContext | undefined);
+  page?: BlockPageOption;
   /**
    * The color theme where a block sits (`props.theme`), light by default. A function of the mount element tells a dark
    * section's blocks apart. Read when a block mounts.
@@ -55,9 +55,10 @@ export interface ComponentBlocksOptions {
 /**
  * Mounts the page's `component` blocks, and keeps them in step with the page. A `script` block (not in `blocks`) is
  * left alone. A block that can't start is tried again after 5, 20, 80 and 320 seconds. Returns a function that stops and
- * unmounts every block.
+ * unmounts every block, with `setPage` for a page that changes under its blocks: each component renders again with the new
+ * `context.page`.
  */
-export function startComponentBlocks(options: ComponentBlocksOptions): () => void {
+export function startComponentBlocks(options: ComponentBlocksOptions): BlockRuntime {
   const doc = options.document ?? document;
   const win = doc.defaultView;
   if (!win) throw new Error('startComponentBlocks needs a document with a window');
@@ -66,7 +67,9 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
   const frameClass = options.frameClass ?? 'swell-app-frame';
   const selector = `[${attribute}][data-app-props]`;
   const components = createComponents({ storeId: options.storeId, publicKey: options.publicKey, url: options.url, getToken: options.getToken });
-  const mounted = new Map<HTMLElement, { props: string; handle: ComponentHandle<unknown>; frame: HTMLElement }>();
+  const mounted = new Map<HTMLElement, { props: string; handle: ComponentHandle<unknown>; frame: HTMLElement; page?: BlockPageContext }>();
+  let current = options.page;
+  const pageOf = (el: Element) => (typeof current === 'function' ? current(el) : current);
   // The blocks that couldn't start, by what they were asked to show; one with a timer, or out of tries, waits
   const failed = new Map<HTMLElement, Failure>();
   const locale = typeof options.storefront.locale === 'string' && options.storefront.locale ? options.storefront.locale : undefined;
@@ -80,6 +83,7 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
     }
     return out;
   };
+  const context = (el: HTMLElement, page: BlockPageContext | undefined) => ({ storefront: options.storefront, tokens: tokens(el), ...(page ? { page } : {}) });
   const unmount = (el: HTMLElement) => {
     const m = mounted.get(el);
     if (!m) return;
@@ -122,7 +126,7 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
     const last = failed.get(el);
     if (last && last.key !== key) recover(el);
     else if (last?.waiting) return;
-    const page = typeof options.page === 'function' ? options.page(el) : options.page;
+    const page = pageOf(el);
     const theme = typeof options.theme === 'function' ? options.theme(el) : options.theme;
     const frame = doc.createElement('div');
     frame.className = frameClass;
@@ -132,11 +136,11 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
       component: block.component,
       title: block.title,
       params: params as Record<string, unknown>,
-      context: { storefront: options.storefront, tokens: tokens(el), ...(page ? { page } : {}) },
+      context: context(el, page),
       ...(locale ? { locale } : {}),
       ...(theme ? { theme } : {}),
     });
-    const entry = { props: raw, handle, frame };
+    const entry = { props: raw, handle, frame, page };
     mounted.set(el, entry);
     handle.ready.then(
       () => {
@@ -160,9 +164,20 @@ export function startComponentBlocks(options: ComponentBlocksOptions): () => voi
   scan();
   const observer = new win.MutationObserver(scan);
   observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-app-props', attribute] });
-  return () => {
+  const stop = () => {
     observer.disconnect();
     for (const el of [...failed.keys()]) recover(el);
     for (const el of [...mounted.keys()]) unmount(el);
   };
+  return Object.assign(stop, {
+    setPage(page: BlockPageOption | undefined) {
+      current = page;
+      for (const [el, entry] of mounted) {
+        const next = pageOf(el);
+        if (!next || JSON.stringify(next) === JSON.stringify(entry.page)) continue;
+        entry.page = next;
+        entry.handle.update({ context: context(el, next) });
+      }
+    },
+  });
 }
