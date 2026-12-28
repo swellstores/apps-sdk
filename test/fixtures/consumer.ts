@@ -208,7 +208,7 @@ import type { MountOptions } from '@swell/apps-sdk/components';
 // MountOptions keeps its alpha.6 meaning: the options of mounting one component by name
 function wrap(element: HTMLElement, o: MountOptions<string>) { return components.mount(element, o); }
 import { appFrontendOrigin, blockAllowedOn, blockCspSources, readAppBlocks, readInstalledBlocks, startBlockRegistry } from '@swell/apps-sdk/blocks';
-import type { AppBlocks, BlockMountContext, BlockPage } from '@swell/apps-sdk/blocks';
+import type { AppBlocks, BlockMountContext, BlockPage, BlockRuntime, BlockSelection } from '@swell/apps-sdk/blocks';
 import { startComponentBlocks } from '@swell/apps-sdk/components';
 // A host reads the store's installed apps' blocks, checks a placement, and builds its CSP
 const installed: AppBlocks[] = readInstalledBlocks({ results: [] }, { origin: (id: string) => appFrontendOrigin('https://s.swell.store', 's', id), onProblem: (m: string) => console.warn(m) });
@@ -223,6 +223,15 @@ blockAllowedOn({ pages: ['product'] }, 'checkout');
 const stopRegistry: () => void = startBlockRegistry({ apps: ['a'], storefront: { storeId: 's', storefrontId: 'f', mode: 'preview' }, attribute: 'data-app-embed' });
 const stopComponents: () => void = startComponentBlocks({ storeId: 's', publicKey: 'pk', getToken: async (): Promise<ComponentToken> => ({ token: 't', expires: 0 }), blocks: { 'a/c': { component: 'Card', title: 'Card' } }, storefront: {} });
 function banner(element: HTMLElement, context: BlockMountContext) { element.textContent = `${context.app}/${context.block} ${context.proxy}`; }
+// A host tells its blocks what the shopper picked, and a block follows it; an older host has no onPageChange
+const runtimes: BlockRuntime[] = [startBlockRegistry({ apps: [], storefront: { storeId: 's', storefrontId: 'f', mode: 'live' } }), startComponentBlocks({ storeId: 's', publicKey: 'pk', getToken: async (): Promise<ComponentToken> => ({ token: 't', expires: 0 }), blocks: {}, storefront: {}, theme: 'dark' })];
+const picked: BlockSelection = { variant_id: 'v', options: [{ id: 'size', value_id: 'm', name: 'Size', value: 'M' }] };
+runtimes.forEach((runtime) => runtime.setPage({ type: 'product', id: 'p', selection: picked }));
+function sizes(element: HTMLElement, context: BlockMountContext) {
+  const show = (page = context.page) => { element.textContent = page?.selection?.options.map((o) => o.value ?? o.value_id).join(', ') ?? ''; };
+  show();
+  return context.onPageChange?.(show);
+}
 
 const ai = createAI({ storeUrl: 'https://s.swell.store', secretKey: 'k' });
 const reply: Promise<SwellAIMessage> = ai.messages.create({ model: 'swell-data', max_tokens: 100, messages: [], swell: { effort: 'low', skills: ['swell-app'] } });

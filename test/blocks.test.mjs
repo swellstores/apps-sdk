@@ -327,7 +327,9 @@ test('the registry takes an app\'s earlier push, mounts its blocks once with the
   win.SwellAppBlocks = [{ app: 'block_demo', blocks: { banner: { mount(el, context) { calls.push(['mount', el.getAttribute('data-app-block'), context]); return () => calls.push(['cleanup']); } } } }];
   const stop = startBlockRegistry({ apps: ['block_demo'], storefront: STOREFRONT, document: win.document });
   t.after(stop);
-  assert.deepEqual(calls, [['mount', 'block_demo/banner', { props: { message: 'Hi' }, app: 'block_demo', block: 'banner', storefront: STOREFRONT, proxy: '/.swell/apps/block_demo' }]]);
+  const { onPageChange, ...context } = calls[0][2];
+  assert.equal(typeof onPageChange, 'function');
+  assert.deepEqual([calls[0].slice(0, 2), context], [['mount', 'block_demo/banner'], { props: { message: 'Hi' }, app: 'block_demo', block: 'banner', storefront: STOREFRONT, proxy: '/.swell/apps/block_demo' }]);
   // a block added later (a cart drawer) mounts; the page scanning again mounts nothing twice
   win.document.body.insertAdjacentHTML('beforeend', block('{"message":"Drawer"}'));
   await flush();
@@ -453,4 +455,183 @@ test('startComponentBlocks passes each block its page as context.page, from the 
   start(none);
   await flush();
   assert.deepEqual(await contextOf(none), [undefined], 'no page option: no page in the context');
+});
+
+// ---- A component block that can't start ----
+
+// Its frames, with the app's list answered by `list()`; attempts counts the times the block was mounted. A restart without a
+// pause never leaves the microtask queue once the list is known, so past 50 attempts the document refuses to make a frame.
+async function failing(t, list, { html = block('{}', 'block_demo/card'), options = {} } = {}) {
+  const nativeFetch = globalThis.fetch;
+  const asked = { lists: 0, attempts: 0 };
+  globalThis.fetch = async () => { asked.lists++; return list(); };
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const win = page(t, html);
+  const create = win.document.createElement.bind(win.document);
+  win.document.createElement = (name) => {
+    if (name === 'div' && ++asked.attempts > 50) throw new Error('restarted without a pause');
+    return create(name);
+  };
+  const flush = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = startComponentBlocks({
+    storeId: STORE, publicKey: 'host', url: 'https://shop.test/__site/components', getToken: async () => ({ token: 't', expires: Date.now() / 1000 + 600 }),
+    blocks: { 'block_demo/card': { component: 'Card', title: 'Demo card' } }, storefront: STOREFRONT, document: win.document, ...options,
+  });
+  t.after(stop);
+  await flush();
+  const wait = async (seconds) => { t.mock.timers.tick(seconds * 1000); await flush(); };
+  const element = () => win.document.querySelector('[data-app-block="block_demo/card"]');
+  const frame = () => win.document.querySelector('iframe');
+  // the frame says something to its host, as its component would
+  const say = async (...messages) => {
+    const iframe = frame();
+    const channel = new URL(iframe.src).searchParams.get('channel');
+    const frameWindow = iframe.said ??= { sent: [], postMessage(data) { this.sent.push(unwrap(structuredClone(data), channel)); } };
+    Object.defineProperty(iframe, 'contentWindow', { value: frameWindow, configurable: true });
+    for (const message of messages) {
+      win.dispatchEvent(new win.MessageEvent('message', { data: wrap(channel, message), origin: ORIGIN, source: frameWindow }));
+      await flush();
+    }
+    return frameWindow.sent;
+  };
+  return { win, asked, wait, element, frame, say, flush, stop };
+}
+const CARDS = () => Response.json({ settings: {}, components: [{ name: 'Card', src: `${ORIGIN}/.swell/components/Card?v=1` }] });
+
+test('a component block that can\'t start is tried again after 5, 20, 80 and 320 seconds, then no more: its component is gone, or the list can\'t be read', async (t) => {
+  for (const [name, list] of [
+    ['gone', () => Response.json({ settings: {}, components: [] })],
+    ['unreadable', () => new Response('', { status: 500 })],
+  ]) {
+    await t.test(name, async (t) => {
+      const { asked, wait, element, win } = await failing(t, list);
+      assert.equal(asked.attempts, 1, 'once, not in a loop');
+      assert.equal(element().textContent, 'fallback');
+      const tries = [];
+      for (const seconds of [4, 1, 19, 1, 79, 1, 319, 1, 86400]) {
+        await wait(seconds);
+        tries.push(asked.attempts);
+      }
+      assert.deepEqual(tries, [1, 2, 2, 3, 3, 4, 4, 5, 5]);
+      assert.equal(asked.lists, 5, 'the list is read again each time');
+      // the page still changes, and nothing brings it back
+      win.document.body.insertAdjacentHTML('beforeend', '<p>More</p>');
+      await wait(1);
+      assert.equal(asked.attempts, 5);
+    });
+  }
+});
+
+test('a component missing while its app updates shows on a later try, once the app\'s list has it', async (t) => {
+  let updated = false;
+  const { wait, element, say } = await failing(t, () => (updated ? CARDS() : Response.json({ settings: {}, components: [] })));
+  updated = true;
+  await wait(5);
+  await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.ok(element().hasAttribute('data-app-frame-ready'));
+});
+
+test('a component block whose frame loads and then fails waits too, and shows when a later try works', async (t) => {
+  const { asked, wait, element, frame, say } = await failing(t, CARDS);
+  const broken = async () => {
+    await say({ type: 'hello', themes: true }, { type: 'error', message: 'Component not found' });
+  };
+  await broken();
+  assert.deepEqual([asked.attempts, frame()], [1, null]);
+  await wait(5);
+  assert.ok(frame(), 'tried again after 5 seconds');
+  await broken();
+  await wait(19);
+  assert.equal(frame(), null, 'and then after 20');
+  await wait(1);
+  await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.ok(element().hasAttribute('data-app-frame-ready'));
+  // an error after it rendered leaves it in place
+  await say({ type: 'error', message: 'late' });
+  await wait(1000);
+  assert.deepEqual([asked.attempts, element().hasAttribute('data-app-frame-ready')], [3, true]);
+});
+
+test('a waiting component block starts at once with new props, and stays with its host\'s own pause', async (t) => {
+  const { asked, wait, element } = await failing(t, () => Response.json({ settings: {}, components: [] }));
+  element().setAttribute('data-app-props', '{"a":1}');
+  await wait(0);
+  assert.equal(asked.attempts, 2);
+  // a host that holds a failed block itself takes the props away and puts them back after its own pause
+  for (const [seconds, attempts] of [[5.01, 3], [20.01, 4], [80.01, 5], [320.01, 6]]) {
+    element().removeAttribute('data-app-props');
+    await wait(seconds);
+    assert.equal(asked.attempts, attempts - 1, 'nothing while it is held');
+    element().setAttribute('data-app-props', '{"a":1}');
+    await wait(0);
+    assert.equal(asked.attempts, attempts);
+  }
+});
+
+test('a component block gets the storefront\'s language, and the theme its host names', async (t) => {
+  const props = async (t, options) => {
+    const { say } = await failing(t, CARDS, { options });
+    return (await say({ type: 'hello', themes: true }))[0].props;
+  };
+  await t.test('named', async (t) => {
+    const { locale, theme } = await props(t, { storefront: { ...STOREFRONT, locale: 'es' }, theme: (el) => (el.closest('body') ? 'dark' : 'light') });
+    assert.deepEqual([locale, theme], ['es', 'dark']);
+  });
+  await t.test('not named', async (t) => {
+    const { locale, theme } = await props(t, {});
+    assert.deepEqual([locale, theme], ['en', 'light']);
+  });
+});
+
+// ---- What a shopper picked ----
+
+const PICKED = (size, variant) => ({ type: 'product', id: '6af7ca9ff010af00114f4200', selection: { ...(variant ? { variant_id: variant } : {}), options: [{ id: 'size', value_id: size, name: 'Size', value: size.toUpperCase() }] } });
+
+test('setPage tells each mounted script block its new page, once per change; a block in the drawer, one that left and one that stopped listening hear nothing', async (t) => {
+  const win = page(t, `${block()}${block('{"message":"Off"}')}<aside data-drawer>${block('{"message":"Drawer"}')}</aside>`);
+  const heard = [];
+  const contexts = [];
+  const errors = [];
+  const original = console.error;
+  console.error = (e) => errors.push(String(e));
+  t.after(() => { console.error = original; });
+  const inPage = (p) => (el) => (el.closest('[data-drawer]') ? { type: 'cart' } : p);
+  const stop = startBlockRegistry({ apps: ['block_demo'], storefront: STOREFRONT, document: win.document, page: inPage(PICKED('s', 'v1')) });
+  t.after(stop);
+  win.SwellAppBlocks.push({ app: 'block_demo', blocks: { banner: { mount(el, context) {
+    contexts.push(context);
+    context.onPageChange(() => { if (context.props.message === 'Hi') throw new Error('one bad handler'); });
+    const off = context.onPageChange((p) => heard.push([context.props.message, p.selection?.options[0].value_id, context.page === p]));
+    if (context.props.message === 'Off') off();
+  } } } });
+  assert.deepEqual(contexts.map((c) => c.page.selection?.variant_id), ['v1', 'v1', undefined]);
+  stop.setPage(inPage(PICKED('s', 'v1')));
+  assert.deepEqual(heard, [], 'the same choice');
+  stop.setPage(inPage(PICKED('m', 'v2')));
+  assert.deepEqual(heard, [['Hi', 'm', true]]);
+  assert.deepEqual(errors, ['Error: one bad handler']);
+  // a block added later starts with the choice as it is now
+  win.document.body.insertAdjacentHTML('beforeend', block('{"message":"Late"}'));
+  await flush();
+  assert.equal(contexts[3].page.selection.variant_id, 'v2');
+  win.document.body.firstElementChild.remove();
+  await flush();
+  stop.setPage(inPage(PICKED('l')));
+  assert.deepEqual(heard.slice(1), [['Late', 'l', true]]);
+  assert.equal('variant_id' in contexts[3].page.selection, false);
+});
+
+test('setPage renders a component block again with its new page: before its frame starts, and after', async (t) => {
+  const { stop, say, frame } = await failing(t, CARDS, { options: { page: PICKED('s', 'v1') } });
+  stop.setPage(PICKED('m', 'v2'));
+  const sent = await say({ type: 'hello', themes: true }, { type: 'ready' });
+  assert.equal(sent.length > 0 && sent[0].props.context.page.selection.variant_id, 'v2');
+  const before = sent.length;
+  stop.setPage(PICKED('m', 'v2'));
+  assert.equal(sent.length, before, 'the same choice');
+  stop.setPage(PICKED('l', 'v3'));
+  const update = sent.slice(before).find((m) => m.type === 'update');
+  assert.deepEqual(update.props.context, { storefront: STOREFRONT, tokens: {}, page: PICKED('l', 'v3') });
+  assert.ok(frame(), 'the same frame');
 });
