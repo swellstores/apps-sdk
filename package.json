@@ -44,7 +44,7 @@
     "country-flag-icons": "1.5.18",
     "json5": "^2.2.3",
     "keyv": "^5.3.4",
-    "liquidjs": "^10.21.0",
+    "liquidjs": "~10.27.2",
     "lodash-es": "^4.17.21",
     "qs": "^6.12.3",
     "strftime": "^0.10.3",

@@ -201,8 +201,8 @@ class LiquidFS implements FS {
     return false;
   }
 
-  contains(_root: string, _file: string): boolean {
-    return true;
+  contains(_root: string, _file: string): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   resolve(_dir: string, file: string, _ext: string): string {
