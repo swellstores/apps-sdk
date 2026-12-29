@@ -24,7 +24,7 @@ interface LiquidRenderTagProps {
   currentFile: string;
   hash: Hash;
   with?: TokenAlias;
-  for?: TokenAlias;
+  forBinding?: TokenAlias;
 }
 
 export default function bind(liquidSwell: LiquidSwell): TagClass {
@@ -79,8 +79,8 @@ export default function bind(liquidSwell: LiquidSwell): TagClass {
         scope[aliasName] = yield evalToken(value, ctx);
       }
 
-      if (self['for']) {
-        const { value, alias } = self['for'];
+      if (self['forBinding']) {
+        const { value, alias } = self['forBinding'];
         let collection: any = yield evalToken(value, ctx);
         collection = yield resolveEnumerable(collection);
 
