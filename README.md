@@ -203,6 +203,49 @@ const webhook = await verifySwellWebhook(request.headers, await request.text(), 
 // webhook.event is the event the body carries.
 ```
 
+## Product feeds
+
+`@swell/apps-sdk/feeds` keeps a sales channel's products listed on a service that takes a product feed, such as Google Merchant Center, OpenAI or Meta. It reads the products the merchant put in your app's channel, writes them in the service's shape, hands you what to send and delete, and saves how each product stands there in `products:listings`. It runs on the server only. Your app makes the calls to the service.
+
+```ts
+import { createFeed, feedChannel, readFeedStore, toGoogle } from '@swell/apps-sdk/feeds';
+
+const feed = createFeed({
+  swell: req.swell,
+  channel,                              // feedChannel(await req.swell.settings()): undefined until the merchant sets the channel up
+  store,                                // await readFeedStore(req.swell): the currency and the weight unit
+  format: (item) => toGoogle(item, { contentLanguage: 'en', feedLabel: 'US' }),
+  send: async ({ upsert, remove }) => {
+    // Create or replace each `upsert` ({ id, item, data }), and delete each id of `remove`. Throw to have it sent again.
+    // Return what the service says of the items at once, if anything: [{ id, status, issues? }]
+  },
+});
+
+await feed.syncEvent(req.data);         // product.created, .updated, .deleted and .stock_adjusted, and the variants' own events
+await feed.saveResults(results);        // [{ id, status, issues? }]: what the service says later, such as after a review
+```
+
+Sync the whole channel when the app gets `sales_channel.mode_updated`, and on a schedule. One call of `syncPage` reads one page, so give each its own step of a workflow. A workflow can't read store settings: read `store` in the function that starts it, and pass it in the params with `channel`.
+
+```ts
+let cursor = null;
+for (let page = 1; page === 1 || cursor; page += 1) {
+  ({ next: cursor } = await step.do(`page ${page}`, () => feed.syncPage(cursor)));
+}
+```
+
+Each sync reads a product's state now, not what its event says, so events that repeat or come late do no harm. A product that has left the channel is taken down. So is one that isn't in the Online Store, as its page won't open; pass `requireOnlineStore: false` for a service that sells on its own pages. Subscribe to the variants' deleted event as well as the product's: a deleted product sends one for each of its variants, and that is what takes them down.
+
+| Format | Shape | Options |
+| --- | --- | --- |
+| `toGoogle(item, options)` | A `ProductInput` of the Merchant API v1 | `contentLanguage`, `feedLabel`, `brand?`, `availabilityDate?` |
+| `toOpenAI(item, options)` | A row of the product feed | `sellerName`, `targetCountries`, `sellerUrl?`, `brand?` |
+| `toMeta(item, options?)` | The `data` of an `items_batch` request | `brand?` |
+
+Each returns `{ data, issues }`. An item with an issue of severity `error` isn't sent, and its product's listing says why: no price for a guest, no page, no image, sold only as a subscription, no brand (OpenAI and Meta), or a pre-order without `availabilityDate` (Google). `brand` is the fallback for products without one. To add a field, or write a format of your own, return the same from your own function: `item.product` and `item.variant` are the records.
+
+An item is a variant on sale, or a product without variants, and its id is the record's. Prices are what a guest pays for one, with the price before a sale beside it. Stock is what the product page shows. Weight and dimensions are those of the package, so `toOpenAI`, which asks for the product's own, leaves them out.
+
 ## Components
 
 App components are small UI bundles from an app's `components/` folder. Swell renders each one in an isolated iframe on the app installation's origin, so app code never runs in the host page. `@swell/apps-sdk/components` is browser code and is only bundled when you import it.

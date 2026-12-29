@@ -68,6 +68,16 @@
       "browser": "./dist/browser-refusal.js",
       "default": "./dist/ai.js"
     },
+    "./feeds": {
+      "types": {
+        "import": "./dist/feeds.d.ts",
+        "require": "./dist/feeds.d.cts"
+      },
+      "workerd": "./dist/feeds.js",
+      "node": "./dist/feeds.js",
+      "browser": "./dist/browser-refusal.js",
+      "default": "./dist/feeds.js"
+    },
     "./components": {
       "types": {
         "import": "./dist/components.d.ts",
@@ -87,6 +97,7 @@
     "./dist/index.js",
     "./dist/storefront.js",
     "./dist/ai.js",
+    "./dist/feeds.js",
     "./dist/guard.js",
     "./dist/browser-refusal.js"
   ]

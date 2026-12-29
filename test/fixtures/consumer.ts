@@ -242,3 +242,18 @@ ai.runs.start(new Headers().get('Swell-Context'));
 const startStandIn: typeof ai.runs.start = (context: string) => run;
 // @ts-expect-error apps name a task, never a provider's model
 ai.messages.create({ model: 'claude-opus-5-5', max_tokens: 1, messages: [] });
+
+import { createFeed, feedChannel, readFeedStore, toGoogle, toMeta } from '@swell/apps-sdk/feeds';
+import type { FeedCursor, FeedStore, GoogleProductInput, MetaProductItem } from '@swell/apps-sdk/feeds';
+// A Backend client runs a feed, as req.swell does; `send` gets what the format makes
+const feedStore: Promise<FeedStore> = readFeedStore(backend);
+const feed = createFeed({
+  swell: backend, channel: feedChannel({}) ?? 'google', store: { currency: 'USD', weightUnit: 'lb' },
+  format: (item) => toGoogle(item, { contentLanguage: 'en', feedLabel: 'US' }),
+  send: async ({ upsert }) => { const inputs: GoogleProductInput[] = upsert.map(({ data }) => data); return inputs.map(({ offerId }) => ({ id: offerId, status: 'pending' as const })); },
+});
+const nextPage: Promise<FeedCursor | null> = feed.syncPage().then(({ next }) => next);
+// An app adds what a format doesn't cover
+createFeed<MetaProductItem>({ swell: backend, channel: 'meta', store: { currency: 'USD', weightUnit: 'lb' }, format: (item) => { const { data, issues } = toMeta(item); return { data: { ...data, custom_label_0: String(item.product.type) }, issues }; }, send: async () => {} });
+// @ts-expect-error a weight unit is one of Swell's
+createFeed({ swell: backend, channel: 'meta', store: { currency: 'USD', weightUnit: 'stone' }, format: toMeta, send: async () => {} });
