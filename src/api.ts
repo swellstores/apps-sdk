@@ -131,6 +131,15 @@ export class Swell {
         'theme-branch-id',
       ]
         .map((key) => swellHeaders[key] || '0')
+        // Only on a market's own domain, so other keys stay as they were
+        .concat(
+          swellHeaders['market-id']
+            ? [
+                swellHeaders['market-id'],
+                swellHeaders['market-currencies'] || '',
+              ]
+            : [],
+        )
         .join(':');
 
       this.isEditor =
@@ -366,9 +375,40 @@ export class Swell {
     }
   }
 
+  /**
+   * The currencies shoppers may choose on a market's own domain, the one its
+   * prices start in first. Empty everywhere else.
+   */
+  getMarketCurrencies(swellHeaders = this.swellHeaders): string[] {
+    if (!swellHeaders?.['market-id']) {
+      return [];
+    }
+    return (swellHeaders['market-currencies'] || '')
+      .split(',')
+      .filter((code) => /^[A-Z]{3}$/.test(code));
+  }
+
+  /**
+   * The store as a market's shoppers see it: the market's currency as the
+   * store's, and only its currencies to choose. The same store without a market.
+   */
+  getMarketStore<T>(store: T): T {
+    const codes = this.getMarketCurrencies();
+    if (!store || !codes.length) {
+      return store;
+    }
+    const { currencies } = store as SwellData;
+    return {
+      ...store,
+      currency: codes[0],
+      ...(Array.isArray(currencies) && {
+        currencies: currencies.filter((entry) => codes.includes(entry?.code)),
+      }),
+    };
+  }
+
   private getStorefrontInstance(params: SwellApiParams) {
-    const { swellHeaders, getCookie, setCookie, storefrontSettingStates } =
-      params;
+    const { swellHeaders, setCookie, storefrontSettingStates } = params;
 
     if (!swellHeaders) {
       throw new Error('Swell headers are required');
@@ -383,6 +423,20 @@ export class Swell {
       );
     }
 
+    // On a market's own domain prices start in the market's currency, and a
+    // currency it doesn't sell in is no choice
+    const marketCurrencies = this.getMarketCurrencies(swellHeaders);
+    const getCookie =
+      params.getCookie && marketCurrencies.length
+        ? (name: string) => {
+            const value = params.getCookie?.(name);
+            return name === 'swell-currency' &&
+              !marketCurrencies.includes(value as string)
+              ? marketCurrencies[0]
+              : value;
+          }
+        : params.getCookie;
+
     const storefront = SwellJS.create(storeId, publicKey, {
       url: swellHeaders['admin-url'],
       vaultUrl: swellHeaders['vault-url'],
@@ -394,6 +448,9 @@ export class Swell {
       headers: {
         'Swell-Store-id': storeId,
         'Swell-Storefront-Id': swellHeaders['storefront-id'] as string,
+        ...(swellHeaders['market-id'] && {
+          'X-Market': swellHeaders['market-id'],
+        }),
       },
     });
 

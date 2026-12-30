@@ -353,7 +353,7 @@ export class SwellTheme {
     const menus = await this.resolveMenuSettings();
 
     return {
-      store: storeSettings?.store,
+      store: this.swell.getMarketStore(storeSettings?.store),
       session,
       menus,
       geo,

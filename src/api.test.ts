@@ -1,6 +1,8 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import SwellJS from 'swell-js';
+
 import { Swell, SwellBackendAPI } from './api';
 
 describe('Swell', () => {
@@ -10,15 +12,15 @@ describe('Swell', () => {
         serverHeaders: {
           'swell-public-key': 'publickey',
           'swell-store-id': 'test',
-          'foo': 'bar',
+          foo: 'bar',
         },
         url: new URL('https://storefront.app'),
-      }); 
+      });
 
       expect(swell.headers).toEqual({
         'swell-public-key': 'publickey',
         'swell-store-id': 'test',
-        'foo': 'bar',
+        foo: 'bar',
       });
 
       expect(swell.swellHeaders).toEqual({
@@ -32,15 +34,15 @@ describe('Swell', () => {
         serverHeaders: new Headers({
           'swell-public-key': 'publickey',
           'swell-store-id': 'test',
-          'foo': 'bar',
+          foo: 'bar',
         }),
         url: new URL('https://storefront.app'),
-      }); 
+      });
 
       expect(swell.headers).toEqual({
         'swell-public-key': 'publickey',
         'swell-store-id': 'test',
-        'foo': 'bar',
+        foo: 'bar',
       });
 
       expect(swell.swellHeaders).toEqual({
@@ -52,17 +54,17 @@ describe('Swell', () => {
     it('sets headers from headers and swellHeaders', () => {
       const swell = new Swell({
         headers: {
-          'foo': 'bar',
+          foo: 'bar',
         },
         swellHeaders: {
           'public-key': 'publickey',
           'store-id': 'test',
         },
         url: new URL('https://storefront.app'),
-      }); 
+      });
 
       expect(swell.headers).toEqual({
-        'foo': 'bar',
+        foo: 'bar',
       });
 
       expect(swell.swellHeaders).toEqual({
@@ -108,6 +110,71 @@ describe('Swell', () => {
       expect(swell.storefrontContext).toEqual(context);
     });
   }); // concerning storefrontContext
+
+  describe("concerning a market's own domain", () => {
+    const store = {
+      currency: 'USD',
+      currencies: [{ code: 'USD' }, { code: 'CAD' }, { code: 'EUR' }],
+    };
+
+    function create(market?: Record<string, string>, cookie?: string) {
+      return new Swell({
+        serverHeaders: {
+          'swell-public-key': 'publickey',
+          'swell-store-id': 'test',
+          ...market,
+        },
+        url: new URL('https://storefront.app'),
+        getCookie: (name: string) =>
+          name === 'swell-currency' ? cookie : undefined,
+      });
+    }
+
+    const CANADA = {
+      'swell-market-id': 'ca',
+      'swell-market-currencies': 'CAD,USD',
+    };
+    const options = () => (SwellJS.create as jest.Mock).mock.lastCall[2];
+
+    it('names the market in storefront API requests', () => {
+      create(CANADA);
+      expect(options().headers).toMatchObject({ 'X-Market': 'ca' });
+    });
+
+    it("starts in the market's currency, and keeps a choice it sells in", () => {
+      create(CANADA);
+      expect(options().getCookie('swell-currency')).toBe('CAD');
+      expect(options().getCookie('swell-session')).toBeUndefined();
+      create(CANADA, 'USD');
+      expect(options().getCookie('swell-currency')).toBe('USD');
+      create(CANADA, 'EUR');
+      expect(options().getCookie('swell-currency')).toBe('CAD');
+    });
+
+    it("shows the store with the market's currencies", () => {
+      expect(create(CANADA).getMarketStore(store)).toEqual({
+        currency: 'CAD',
+        currencies: [{ code: 'USD' }, { code: 'CAD' }],
+      });
+    });
+
+    it('keeps its cached resources apart from other markets', () => {
+      const ids = [
+        create(),
+        create(CANADA),
+        create({ ...CANADA, 'swell-market-id': 'eu' }),
+      ].map((swell) => swell.instanceId);
+      expect(new Set(ids).size).toBe(3);
+    });
+
+    it('changes nothing without a market', () => {
+      const swell = create(undefined, 'EUR');
+      expect(options().headers).not.toHaveProperty('X-Market');
+      expect(options().getCookie('swell-currency')).toBe('EUR');
+      expect(swell.getMarketStore(store)).toBe(store);
+      expect(swell.instanceId).toBe('test:0:0:0:0');
+    });
+  });
 });
 
 describe('SwellBackendAPI', () => {
@@ -129,7 +196,9 @@ describe('SwellBackendAPI', () => {
         res.end(received.body || '{}');
       });
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve),
+    );
     apiHost = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
