@@ -519,6 +519,33 @@ async function emptyOverlayCase() {
   });
 }
 
+async function offscreenOverlayCase() {
+  // The page's Pay button can be far below the payment method: the modal opens while the frame is scrolled out of
+  // view, where the browser runs none of its animation frames
+  await attempt(async () => {
+    const page = await openFocusPage('slots=Empty');
+    try {
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML('beforeend', '<div style="height:3000px"></div>');
+        scrollTo(0, 2000);
+      });
+      await settled(page);
+      assert.ok(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().bottom < 0), 'the frame is still in view');
+      const paid = page.evaluate(() => handles[0].emit('submit'));
+      // When the modal does not open, the failure below is the one to report
+      paid.catch(() => {});
+      await page.waitForFunction(() => document.querySelector('iframe').matches(':popover-open'), null, { timeout: 5000 });
+      const frame = page.frames().find(item => item.url().startsWith(frameOrigin));
+      await frame.locator('#sdk-modal').click();
+      assert.equal(await paid, 'paid');
+      await page.waitForFunction(() => !document.querySelector('iframe').matches(':popover-open') && document.querySelectorAll('[inert]').length === 0);
+      assert.equal(await page.evaluate(() => scrollY), 2000, 'the page moved');
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 async function hostTextCase() {
   // The frame's body takes the host's text where the component sits, as an element there would inherit it, and
   // follows it after an update: plain text in the component looks like the host's. It stays below every style of
@@ -792,6 +819,7 @@ try {
   await focusCases();
   await confinedOverlayCase();
   await emptyOverlayCase();
+  await offscreenOverlayCase();
   await wideCase();
   await hostTextCase();
   await dropdownCase();
