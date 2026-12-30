@@ -1681,6 +1681,21 @@ function coverFrame(win) {
   return modal;
 }
 
+test('a modal that opens in a frame scrolled out of view switches overlay on', async (t) => {
+  const { win, send, posted } = startFrame(t);
+  // A browser runs no animation frames in a cross-origin frame scrolled out of view
+  win.requestAnimationFrame = () => 0;
+  send({ type: 'init', props: HOST_PROPS, token: null });
+  await tick();
+  coverFrame(win);
+  // The page around the modal keeps changing, as a spinner does: the check does not wait for it to stop
+  const spinner = win.document.body.appendChild(win.document.createElement('div'));
+  const spin = setInterval(() => { spinner.style.top = `${Math.random()}px`; }, 10);
+  t.after(() => clearInterval(spin));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(posted.filter(({ message }) => message.type === 'overlay').map(({ message }) => message.on), [true]);
+});
+
 test('a host that covers the viewport at once: the root moves when its place comes', async (t) => {
   const { win, send, root, resize } = startFrame(t);
   send({ type: 'init', props: HOST_PROPS, token: null });

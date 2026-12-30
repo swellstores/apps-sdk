@@ -40,6 +40,8 @@ const NO_CONFIG = Object.freeze({ settings: Object.freeze({}) });
 // How long the root waits for the frame's size to change before it moves anyway: a frame as large in the page as
 // over the viewport never changes size
 const SETTLE_MS = 1000;
+// How long a check for a modal waits for an animation frame
+const PAUSED_MS = 100;
 // Farther than any edge of the root
 const FAR = 1e6;
 // How long after a request that can write settles the frame waits for another before it tells the host, so requests
@@ -143,6 +145,7 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   let overlay = false;
   let lastHeight = -1;
   let scheduled = 0;
+  let unpaused = 0;
   let mayTurnOn = false;
   // The viewport-covering element while overlay is on
   let blocker: Element | null = null;
@@ -415,12 +418,19 @@ export function startComponentFrame(options: FrameOptions = {}): void {
   // resizes the frame, and an element that covers only the small frame would otherwise flip it forever.
   const detectOverlay = (turnOn: boolean) => {
     mayTurnOn ||= turnOn;
-    win.cancelAnimationFrame(scheduled);
-    scheduled = win.requestAnimationFrame(() => {
+    const check = () => {
+      win.cancelAnimationFrame(scheduled);
+      win.clearTimeout(unpaused);
+      unpaused = 0;
       blocker = Array.from(document.body.children).find(isBlocking) ?? null;
       if (mayTurnOn || !blocker) setOverlay(!!blocker);
       mayTurnOn = false;
-    });
+    };
+    win.cancelAnimationFrame(scheduled);
+    scheduled = win.requestAnimationFrame(check);
+    // Browsers run no animation frames in a cross-origin frame scrolled out of view, as a payment method is when
+    // the page's Pay button is far below it. More changes do not restart the wait: a spinner makes them all along
+    unpaused ||= win.setTimeout(check, PAUSED_MS);
   };
 
   // The frame moves the root itself during overlay; that is no new modal
