@@ -103,6 +103,9 @@ const CACHE_KEY_HEADERS = Object.freeze([
   'swell-cache-modified',
   'x-locale',
   'swell-storefront-context',
+  'swell-market-id',
+  'swell-market-currencies',
+  'swell-market-locales',
 ]);
 
 /**
@@ -467,6 +470,9 @@ export class HtmlCache {
   protected generateVersionHash(headers: Headers): string {
     const swellData = this.extractSwellData(headers.get('cookie'));
 
+    const market = headers.get('swell-market-id');
+    const marketLocales = headers.get('swell-market-locales');
+
     const versionFactors = {
       store: headers.get('swell-storefront-id') || '',
       app: headers.get('swell-app-id') || '',
@@ -480,6 +486,14 @@ export class HtmlCache {
         'en-US',
       context: headers.get('swell-storefront-context'),
       epoch: this.epoch,
+      // Only on a market's own domain, so other keys stay as they were
+      ...(market && {
+        market: [
+          market,
+          headers.get('swell-market-currencies') || '',
+          ...(marketLocales ? [marketLocales] : []),
+        ],
+      }),
     };
 
     return md5(JSON.stringify(versionFactors));

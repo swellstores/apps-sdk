@@ -131,6 +131,18 @@ export class Swell {
         'theme-branch-id',
       ]
         .map((key) => swellHeaders[key] || '0')
+        // Only on a market's own domain, so other keys stay as they were
+        .concat(
+          swellHeaders['market-id']
+            ? [
+                swellHeaders['market-id'],
+                swellHeaders['market-currencies'] || '',
+                ...(swellHeaders['market-locales']
+                  ? [swellHeaders['market-locales']]
+                  : []),
+              ]
+            : [],
+        )
         .join(':');
 
       this.isEditor =
@@ -366,9 +378,92 @@ export class Swell {
     }
   }
 
+  /**
+   * The currencies shoppers may choose on a market's own domain, the one its
+   * prices start in first. Empty everywhere else.
+   */
+  getMarketCurrencies(swellHeaders = this.swellHeaders): string[] {
+    if (!swellHeaders?.['market-id']) {
+      return [];
+    }
+    return (swellHeaders['market-currencies'] || '')
+      .split(',')
+      .filter((code) => /^[A-Z]{3}$/.test(code));
+  }
+
+  /**
+   * The languages shoppers may choose on a market's own domain, the one its
+   * pages start in first. Empty for a market with every store language, and
+   * everywhere else.
+   */
+  getMarketLocales(swellHeaders = this.swellHeaders): string[] {
+    if (!swellHeaders?.['market-id']) {
+      return [];
+    }
+    return (swellHeaders['market-locales'] || '')
+      .split(',')
+      .filter((code) => /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/.test(code));
+  }
+
+  /**
+   * The address of a market's own domain. Settings are read at the store's
+   * address, so the one they name is the storefront's, not the market's.
+   */
+  private getMarketUrl(store: SwellData): string | undefined {
+    const { 'market-id': id, 'storefront-host': host } =
+      this.swellHeaders || {};
+    if (!id) {
+      return;
+    }
+    const sites = (store.market_sites || []) as {
+      url: string;
+      market_id?: string;
+    }[];
+    // The host comes without its www
+    return (
+      sites.find((site) => site.market_id === id)?.url ||
+      (host && `https://${host}`)
+    );
+  }
+
+  /**
+   * The store as a market's shoppers see it: the market's address, currency
+   * and main language as the store's, and only its currencies and languages to
+   * choose. The same store without a market.
+   */
+  getMarketStore<T>(store: T): T {
+    if (!store) {
+      return store;
+    }
+    const codes = this.getMarketCurrencies();
+    const { currencies, locales } = store as SwellData;
+    const languages = Array.isArray(locales)
+      ? this.getMarketLocales().flatMap(
+          (code) => locales.find((entry) => entry?.code === code) || [],
+        )
+      : [];
+    const url = this.getMarketUrl(store as SwellData);
+    if (!codes.length && !languages.length && !url) {
+      return store;
+    }
+    return {
+      ...store,
+      ...(url && { url }),
+      ...(codes.length && {
+        currency: codes[0],
+        ...(Array.isArray(currencies) && {
+          currencies: currencies.filter((entry) => codes.includes(entry?.code)),
+        }),
+      }),
+      ...(languages.length && {
+        locale: languages[0].code,
+        locales: languages,
+      }),
+    };
+  }
+
   private getStorefrontInstance(params: SwellApiParams) {
-    const { swellHeaders, getCookie, setCookie, storefrontSettingStates } =
-      params;
+    const { swellHeaders, setCookie, storefrontSettingStates } = params;
 
     if (!swellHeaders) {
       throw new Error('Swell headers are required');
@@ -383,6 +478,24 @@ export class Swell {
       );
     }
 
+    // On a market's own domain pages start in the market's currency and main
+    // language, and one it doesn't offer is no choice
+    const offered: Record<string, string[]> = {
+      'swell-currency': this.getMarketCurrencies(swellHeaders),
+      'swell-locale': this.getMarketLocales(swellHeaders),
+    };
+    const getCookie =
+      params.getCookie &&
+      Object.values(offered).some((choices) => choices.length)
+        ? (name: string) => {
+            const value = params.getCookie?.(name);
+            const choices = offered[name];
+            return choices?.length && !choices.includes(value as string)
+              ? choices[0]
+              : value;
+          }
+        : params.getCookie;
+
     const storefront = SwellJS.create(storeId, publicKey, {
       url: swellHeaders['admin-url'],
       vaultUrl: swellHeaders['vault-url'],
@@ -394,6 +507,9 @@ export class Swell {
       headers: {
         'Swell-Store-id': storeId,
         'Swell-Storefront-Id': swellHeaders['storefront-id'] as string,
+        ...(swellHeaders['market-id'] && {
+          'X-Market': swellHeaders['market-id'],
+        }),
       },
     });
 

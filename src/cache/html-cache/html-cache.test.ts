@@ -91,6 +91,34 @@ describe('HtmlCache (backend agnostic)', () => {
     jest.useRealTimers();
   });
 
+  test("keeps a market's own domain apart from the others", async () => {
+    const page = (market?: Record<string, string>) =>
+      makeRequest('https://site.test/', { headers: market });
+    const canada = {
+      'swell-market-id': 'ca',
+      'swell-market-currencies': 'CAD,USD',
+    };
+    await cache.put(page(canada), htmlResponse());
+
+    expect(await cache.get(page(canada))).toMatchObject({ found: true });
+    for (const other of [
+      undefined,
+      { ...canada, 'swell-market-id': 'eu' },
+      { ...canada, 'swell-market-currencies': 'USD' },
+      { ...canada, 'swell-market-locales': 'fr' },
+    ]) {
+      expect(await cache.get(page(other))).toMatchObject({ found: false });
+    }
+    // and so does a request built from the key's headers (the sitemap)
+    expect(
+      await cache.get(
+        new Request('https://site.test/', {
+          headers: cache.getCacheKeyHeaders(page(canada).headers),
+        }),
+      ),
+    ).toMatchObject({ found: true });
+  });
+
   test('MISS on empty backend → {found:false, cacheable:true}', async () => {
     const req = makeRequest('https://site.test/');
     const res = await cache.get(req);

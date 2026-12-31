@@ -15,6 +15,7 @@ import ShopifyCustomer from './compatibility/shopify-objects/customer';
 import RenderDrop from './liquid/drops/render';
 import { GEO_DATA } from './constants';
 import { LiquidSwell, ThemeColor, ThemeFont, ThemeForm } from './liquid';
+import { getPageAlternates, renderPageAlternates } from './market-alternates';
 import { resolveMenuSettings } from './menus';
 import { ThemeLoader } from './theme/theme-loader';
 import type { PutFilesResult } from './cache';
@@ -353,7 +354,7 @@ export class SwellTheme {
     const menus = await this.resolveMenuSettings();
 
     return {
-      store: storeSettings?.store,
+      store: this.swell.getMarketStore(storeSettings?.store),
       session,
       menus,
       geo,
@@ -1663,7 +1664,26 @@ ${content.slice(pos)}`;
       content += `\n${this.shopifyCompatibility.getContentForHeader()}`;
     }
 
+    content += this.renderMarketHeaderLinks();
+
     return content;
+  }
+
+  /**
+   * This page at the store's other addresses, for a store whose markets have
+   * their own domains. Empty for any other store.
+   */
+  renderMarketHeaderLinks(): string {
+    const links = renderPageAlternates(
+      getPageAlternates({
+        store: this.globals.store,
+        storefrontId: this.swell.swellHeaders['storefront-id'],
+        marketId: this.swell.swellHeaders['market-id'],
+        pageId: this.pageId,
+        pathname: this.swell.url?.pathname || '/',
+      }),
+    );
+    return links && `\n${links}`;
   }
 
   renderFontHeaderLinks(): string {
