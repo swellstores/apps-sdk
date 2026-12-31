@@ -406,9 +406,30 @@ export class Swell {
   }
 
   /**
-   * The store as a market's shoppers see it: the market's currency and main
-   * language as the store's, and only its currencies and languages to choose.
-   * The same store without a market.
+   * The address of a market's own domain. Settings are read at the store's
+   * address, so the one they name is the storefront's, not the market's.
+   */
+  private getMarketUrl(store: SwellData): string | undefined {
+    const { 'market-id': id, 'storefront-host': host } =
+      this.swellHeaders || {};
+    if (!id) {
+      return;
+    }
+    const sites = (store.market_sites || []) as {
+      url: string;
+      market_id?: string;
+    }[];
+    // The host comes without its www
+    return (
+      sites.find((site) => site.market_id === id)?.url ||
+      (host && `https://${host}`)
+    );
+  }
+
+  /**
+   * The store as a market's shoppers see it: the market's address, currency
+   * and main language as the store's, and only its currencies and languages to
+   * choose. The same store without a market.
    */
   getMarketStore<T>(store: T): T {
     if (!store) {
@@ -421,11 +442,13 @@ export class Swell {
           (code) => locales.find((entry) => entry?.code === code) || [],
         )
       : [];
-    if (!codes.length && !languages.length) {
+    const url = this.getMarketUrl(store as SwellData);
+    if (!codes.length && !languages.length && !url) {
       return store;
     }
     return {
       ...store,
+      ...(url && { url }),
       ...(codes.length && {
         currency: codes[0],
         ...(Array.isArray(currencies) && {

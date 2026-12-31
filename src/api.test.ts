@@ -196,6 +196,24 @@ describe('Swell', () => {
       });
     });
 
+    it("shows the store at the market's address", () => {
+      const main = { ...store, url: 'https://www.maple.example' };
+      const site = { market_id: 'ca', url: 'https://www.maple.example.ca' };
+      const show = (extra = {}, headers = {}) =>
+        create({
+          'swell-market-id': 'ca',
+          'swell-storefront-host': 'maple.example.ca',
+          ...headers,
+        }).getMarketStore({ ...main, ...extra }).url;
+      expect(show({ market_sites: [{ url: main.url }, site] })).toBe(site.url);
+      // a store that names no other address
+      expect(show()).toBe('https://maple.example.ca');
+      expect(show({}, { 'swell-storefront-host': '' })).toBe(main.url);
+      expect(show({ market_sites: [site] }, { 'swell-market-id': '' })).toBe(
+        main.url,
+      );
+    });
+
     it('keeps its cached resources apart from other markets', () => {
       const ids = [
         create(),
