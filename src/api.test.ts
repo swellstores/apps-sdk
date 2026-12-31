@@ -117,7 +117,11 @@ describe('Swell', () => {
       currencies: [{ code: 'USD' }, { code: 'CAD' }, { code: 'EUR' }],
     };
 
-    function create(market?: Record<string, string>, cookie?: string) {
+    function create(
+      market?: Record<string, string>,
+      cookie?: string,
+      locale?: string,
+    ) {
       return new Swell({
         serverHeaders: {
           'swell-public-key': 'publickey',
@@ -126,7 +130,11 @@ describe('Swell', () => {
         },
         url: new URL('https://storefront.app'),
         getCookie: (name: string) =>
-          name === 'swell-currency' ? cookie : undefined,
+          name === 'swell-currency'
+            ? cookie
+            : name === 'swell-locale'
+              ? locale
+              : undefined,
       });
     }
 
@@ -158,13 +166,45 @@ describe('Swell', () => {
       });
     });
 
+    it("starts in the market's main language, and keeps a choice it offers", () => {
+      const inLanguage = (cookie?: string, locales = 'fr,en-US') => {
+        create({ ...CANADA, 'swell-market-locales': locales }, cookie, cookie);
+        return options().getCookie('swell-locale');
+      };
+      expect(inLanguage()).toBe('fr');
+      expect(inLanguage('en-US')).toBe('en-US');
+      expect(inLanguage('es')).toBe('fr');
+      expect(inLanguage('es', '')).toBe('es');
+    });
+
+    it("shows the store with the market's languages", () => {
+      const locales = [{ code: 'en-US' }, { code: 'es' }, { code: 'fr' }];
+      const show = (value: string, extra = {}) =>
+        create({
+          'swell-market-id': 'ca',
+          'swell-market-locales': value,
+        }).getMarketStore({ ...store, locale: 'en-US', locales, ...extra });
+      expect(show('fr,en-US')).toEqual({
+        ...store,
+        locale: 'fr',
+        locales: [{ code: 'fr' }, { code: 'en-US' }],
+      });
+      // none the store still has
+      expect(show('de')).toMatchObject({ locale: 'en-US', locales });
+      expect(show('fr', { locales: undefined })).toMatchObject({
+        locale: 'en-US',
+      });
+    });
+
     it('keeps its cached resources apart from other markets', () => {
       const ids = [
         create(),
         create(CANADA),
         create({ ...CANADA, 'swell-market-id': 'eu' }),
+        create({ ...CANADA, 'swell-market-locales': 'fr' }),
       ].map((swell) => swell.instanceId);
-      expect(new Set(ids).size).toBe(3);
+      expect(new Set(ids).size).toBe(4);
+      expect(ids[1]).toBe('test:0:0:0:0:ca:CAD,USD');
     });
 
     it('changes nothing without a market', () => {

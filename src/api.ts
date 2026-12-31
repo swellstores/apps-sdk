@@ -137,6 +137,9 @@ export class Swell {
             ? [
                 swellHeaders['market-id'],
                 swellHeaders['market-currencies'] || '',
+                ...(swellHeaders['market-locales']
+                  ? [swellHeaders['market-locales']]
+                  : []),
               ]
             : [],
         )
@@ -389,20 +392,49 @@ export class Swell {
   }
 
   /**
-   * The store as a market's shoppers see it: the market's currency as the
-   * store's, and only its currencies to choose. The same store without a market.
+   * The languages shoppers may choose on a market's own domain, the one its
+   * pages start in first. Empty for a market with every store language, and
+   * everywhere else.
+   */
+  getMarketLocales(swellHeaders = this.swellHeaders): string[] {
+    if (!swellHeaders?.['market-id']) {
+      return [];
+    }
+    return (swellHeaders['market-locales'] || '')
+      .split(',')
+      .filter((code) => /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/.test(code));
+  }
+
+  /**
+   * The store as a market's shoppers see it: the market's currency and main
+   * language as the store's, and only its currencies and languages to choose.
+   * The same store without a market.
    */
   getMarketStore<T>(store: T): T {
-    const codes = this.getMarketCurrencies();
-    if (!store || !codes.length) {
+    if (!store) {
       return store;
     }
-    const { currencies } = store as SwellData;
+    const codes = this.getMarketCurrencies();
+    const { currencies, locales } = store as SwellData;
+    const languages = Array.isArray(locales)
+      ? this.getMarketLocales().flatMap(
+          (code) => locales.find((entry) => entry?.code === code) || [],
+        )
+      : [];
+    if (!codes.length && !languages.length) {
+      return store;
+    }
     return {
       ...store,
-      currency: codes[0],
-      ...(Array.isArray(currencies) && {
-        currencies: currencies.filter((entry) => codes.includes(entry?.code)),
+      ...(codes.length && {
+        currency: codes[0],
+        ...(Array.isArray(currencies) && {
+          currencies: currencies.filter((entry) => codes.includes(entry?.code)),
+        }),
+      }),
+      ...(languages.length && {
+        locale: languages[0].code,
+        locales: languages,
       }),
     };
   }
@@ -423,16 +455,20 @@ export class Swell {
       );
     }
 
-    // On a market's own domain prices start in the market's currency, and a
-    // currency it doesn't sell in is no choice
-    const marketCurrencies = this.getMarketCurrencies(swellHeaders);
+    // On a market's own domain pages start in the market's currency and main
+    // language, and one it doesn't offer is no choice
+    const offered: Record<string, string[]> = {
+      'swell-currency': this.getMarketCurrencies(swellHeaders),
+      'swell-locale': this.getMarketLocales(swellHeaders),
+    };
     const getCookie =
-      params.getCookie && marketCurrencies.length
+      params.getCookie &&
+      Object.values(offered).some((choices) => choices.length)
         ? (name: string) => {
             const value = params.getCookie?.(name);
-            return name === 'swell-currency' &&
-              !marketCurrencies.includes(value as string)
-              ? marketCurrencies[0]
+            const choices = offered[name];
+            return choices?.length && !choices.includes(value as string)
+              ? choices[0]
               : value;
           }
         : params.getCookie;

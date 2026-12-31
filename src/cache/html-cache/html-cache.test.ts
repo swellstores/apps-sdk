@@ -105,6 +105,7 @@ describe('HtmlCache (backend agnostic)', () => {
       undefined,
       { ...canada, 'swell-market-id': 'eu' },
       { ...canada, 'swell-market-currencies': 'USD' },
+      { ...canada, 'swell-market-locales': 'fr' },
     ]) {
       expect(await cache.get(page(other))).toMatchObject({ found: false });
     }
