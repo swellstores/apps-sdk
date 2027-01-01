@@ -112,8 +112,8 @@ export function getAllCountryOptionTags(geoSettings: SwellSettingsGeo): string {
     .join('\n');
 }
 
-export function getRobotsGlobals(canonicalUrl: string): ShopifyRobots {
-  const sitemapUrl = `${trimEnd(canonicalUrl, '/')}/sitemap.xml`;
+export function getRobotsGlobals(storeUrl: string): ShopifyRobots {
+  const sitemapUrl = `${trimEnd(storeUrl, '/')}/sitemap.xml`;
 
   const defaultRules = [
     { directive: 'Disallow', value: '/admin' },

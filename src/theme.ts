@@ -257,7 +257,7 @@ export class SwellTheme {
 
     switch (pageId) {
       case 'robots.txt':
-        globals.robots = getRobotsGlobals(globals.canonical_url);
+        globals.robots = getRobotsGlobals(store.url as string);
         break;
 
       default:

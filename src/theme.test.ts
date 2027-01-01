@@ -3,7 +3,7 @@ import { SwellTheme } from './theme';
 import { SwellStorefrontSingleton } from './resources';
 import { ShopifyCompatibility } from './compatibility/shopify';
 
-import type { ShopifySettingsData } from 'types/shopify';
+import type { ShopifyRobots, ShopifySettingsData } from 'types/shopify';
 
 const defaultServerHeaders = {
   'swell-store-id': 'test',
@@ -261,6 +261,41 @@ describe('SwellTheme', () => {
 
       await theme.fetchCart();
       expect(getCart).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('#initGlobals', () => {
+    it("names the store's sitemap in robots.txt", async () => {
+      const theme = new SwellTheme(
+        new Swell({
+          url: 'https://www.maple.example/robots.txt',
+          serverHeaders: defaultServerHeaders,
+        }),
+      );
+      jest.spyOn(theme.themeLoader, 'init').mockResolvedValue(undefined);
+      jest.spyOn(theme, 'getSettingsAndConfigs').mockResolvedValue({
+        store: { url: 'https://www.maple.example' },
+        session: {},
+        menus: {},
+        geo: { countries: [], states: [] },
+        configs: {},
+        storefrontSettings: {},
+      } as unknown as Awaited<ReturnType<SwellTheme['getSettingsAndConfigs']>>);
+      jest.spyOn(theme, 'resolvePageData').mockResolvedValue({
+        settings: {},
+        page: {},
+      } as unknown as Awaited<ReturnType<SwellTheme['resolvePageData']>>);
+
+      await theme.initGlobals('robots.txt');
+
+      const { default_groups } = theme.globals.robots as ShopifyRobots;
+      const sitemaps = default_groups.flatMap(({ sitemap }) => sitemap || []);
+      expect(sitemaps).not.toHaveLength(0);
+      for (const sitemap of sitemaps) {
+        expect(sitemap.valueOf()).toBe(
+          'Sitemap: https://www.maple.example/sitemap.xml\n',
+        );
+      }
     });
   });
 });
